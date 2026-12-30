@@ -1,4 +1,4 @@
-import { diffDays, addDays } from './cycle.js';
+import { diffDays, addDays, weekday } from './cycle.js';
 
 export const inPeriod = (txs, { start, end }) => txs.filter((t) => t.date >= start && t.date <= end);
 
@@ -6,6 +6,7 @@ export function summarize(txs, range) {
   const sum = { income: 0, expense: 0, categories: { income: [], expense: [] } };
   const by = { income: new Map(), expense: new Map() };
   for (const t of inPeriod(txs, range)) {
+    if (t.type === 'transfer') continue; // 내 자산끼리 옮긴 돈은 수입도 지출도 아니다
     sum[t.type] += t.amount;
     by[t.type].set(t.category, (by[t.type].get(t.category) ?? 0) + t.amount);
   }
@@ -47,4 +48,16 @@ export function budgetStatus(budgets, spentCategories, plans) {
     const planned = plans.reduce((s, f) => s + (f.category === name ? f.amount : 0), 0);
     return { name, limit, used, planned, left: limit - used - planned };
   });
+}
+
+/** 기간을 일~토 주로 나눈다. 첫 주와 마지막 주는 기간에 맞춰 잘린다. */
+export function weeksOf({ start, end }) {
+  const weeks = [];
+  for (let s = start; s <= end;) {
+    const sat = addDays(s, 6 - weekday(s));
+    const e = sat < end ? sat : end;
+    weeks.push({ start: s, end: e });
+    s = addDays(e, 1);
+  }
+  return weeks;
 }

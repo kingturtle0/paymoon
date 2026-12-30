@@ -1,4 +1,5 @@
 // 저장 형식과 검증. 데이터는 이 기기의 localStorage에만 있다.
+import { KINDS } from './accounts.js';
 import { DEFAULT_PAY, isValidDate, payError } from './cycle.js';
 
 const KEY = 'paymoon.v1';
@@ -6,7 +7,7 @@ export const CATEGORIES = {
   expense: ['식비', '카페', '교통', '생활', '주거', '통신', '쇼핑', '건강', '문화', '교육', '경조사', '기타'],
   income: ['월급', '부수입', '상여', '용돈', '이자', '기타'],
 };
-export const emptyState = () => ({ version: 2, mode: 'pay', pay: structuredClone(DEFAULT_PAY), fixed: [], budgets: {}, txs: [] });
+export const emptyState = () => ({ version: 3, mode: 'pay', pay: structuredClone(DEFAULT_PAY), fixed: [], budgets: {}, accounts: [], txs: [] });
 
 const isDay = (n) => Number.isInteger(n) && n >= 1 && n <= 31;
 const isMonth = (s) => typeof s === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
@@ -16,7 +17,7 @@ const isAmount = (n) => Number.isSafeInteger(n) && n > 0;
 export function parseState(text) {
   let raw;
   try { raw = JSON.parse(text); } catch { throw new Error('JSON 파일이 아니에요.'); }
-  if (![1, 2].includes(raw?.version) || !Array.isArray(raw.txs)) throw new Error('월급달 백업 파일이 아니에요.');
+  if (![1, 2, 3].includes(raw?.version) || !Array.isArray(raw.txs)) throw new Error('월급달 백업 파일이 아니에요.');
   // 1판은 월급날 규칙이 하나뿐이었다.
   const p = raw.version === 1 ? { rules: [{ from: '', day: raw.pay?.day, shift: raw.pay?.shift }], overrides: raw.pay?.overrides } : raw.pay;
   const rules = Array.isArray(p?.rules) ? p.rules.map((r) => ({ from: r?.from, day: r?.day, shift: r?.shift })) : [];
@@ -43,15 +44,26 @@ export function parseState(text) {
     if (!name || name === '__proto__' || !isAmount(limit)) throw new Error('예산이 올바르지 않아요.');
     budgets[name] = limit;
   }
+  const accountIds = new Set();
+  const accounts = (raw.accounts ?? []).map((a, i) => {
+    const ok = a && typeof a.id === 'string' && a.id && !accountIds.has(a.id) && typeof a.name === 'string' && a.name
+      && KINDS.includes(a.kind) && Number.isSafeInteger(a.opening);
+    if (!ok) throw new Error(`${i + 1}번째 자산이 올바르지 않아요.`);
+    accountIds.add(a.id);
+    return { id: a.id, name: a.name, kind: a.kind, opening: a.opening };
+  });
   const ids = new Set();
   const txs = raw.txs.map((t, i) => {
-    const ok = t && typeof t.id === 'string' && !ids.has(t.id) && ['income', 'expense'].includes(t.type)
-      && isAmount(t.amount) && isValidDate(t.date) && typeof t.category === 'string' && t.category;
+    const ok = t && typeof t.id === 'string' && !ids.has(t.id) && ['income', 'expense', 'transfer'].includes(t.type)
+      && isAmount(t.amount) && isValidDate(t.date) && typeof t.category === 'string' && t.category
+      && (t.type === 'transfer' ? accountIds.has(t.account) && accountIds.has(t.to) && t.account !== t.to
+        : t.account === undefined || accountIds.has(t.account));
     if (!ok) throw new Error(`${i + 1}번째 내역이 올바르지 않아요.`);
     ids.add(t.id);
-    return { id: t.id, type: t.type, amount: t.amount, date: t.date, category: t.category, memo: String(t.memo ?? ''), ...(typeof t.fixed === 'string' ? { fixed: t.fixed } : {}) };
+    return { id: t.id, type: t.type, amount: t.amount, date: t.date, category: t.category, memo: String(t.memo ?? ''),
+      ...(t.account !== undefined ? { account: t.account } : {}), ...(t.type === 'transfer' ? { to: t.to } : {}), ...(typeof t.fixed === 'string' ? { fixed: t.fixed } : {}) };
   });
-  return { version: 2, mode: raw.mode === 'cal' ? 'cal' : 'pay', pay, fixed, budgets, txs };
+  return { version: 3, mode: raw.mode === 'cal' ? 'cal' : 'pay', pay, fixed, budgets, accounts, txs };
 }
 
 export function load(storage = localStorage) {

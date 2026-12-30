@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { payCycle, DEFAULT_PAY } from '../js/cycle.js';
-import { summarize, allowance, previousExpense, budgetStatus } from '../js/stats.js';
+import { summarize, allowance, previousExpense, budgetStatus, weeksOf } from '../js/stats.js';
+import { accountSummary } from '../js/accounts.js';
 import { pendingFixed } from '../js/fixed.js';
 import { parseState, emptyState, load, save } from '../js/store.js';
 
@@ -47,9 +48,9 @@ test('순서가 뒤집힌 시작일이 든 백업은 거부', () => {
   assert.throws(() => parseState(JSON.stringify(s)), /시작일/);
 });
 
-test('1판 데이터를 읽으면 내역과 설정을 지키며 2판이 된다', () => {
+test('1판 데이터를 읽으면 내역과 설정을 지키며 최신 판이 된다', () => {
   const v1 = { version: 1, mode: 'cal', pay: { day: 25, shift: 'before', overrides: { '2027-01': '2027-01-22' } }, txs: [tx('a', '2026-12-24', 1)] };
-  assert.deepEqual(parseState(JSON.stringify(v1)), { version: 2, mode: 'cal', pay: { rules: [{ from: '', day: 25, shift: 'before' }], overrides: { '2027-01': '2027-01-22' } }, fixed: [], budgets: {}, txs: v1.txs });
+  assert.deepEqual(parseState(JSON.stringify(v1)), { version: 3, mode: 'cal', pay: { rules: [{ from: '', day: 25, shift: 'before' }], overrides: { '2027-01': '2027-01-22' } }, fixed: [], budgets: {}, accounts: [], txs: v1.txs });
 });
 test('고정 지출: 기록했거나 건너뛴 건과 등록 전 날짜는 예정에서 빠진다', () => {
   const f = (id, day, more = {}) => ({ id, name: id, amount: 1000, day, category: '주거', from: '2026-12-30', skips: [], ...more });
@@ -80,4 +81,35 @@ test('예산도 백업에 담기고, 잘못된 금액은 거부한다', () => {
   const { budgets, ...old } = s;
   assert.deepEqual(parseState(JSON.stringify(old)).budgets, {});
   assert.throws(() => parseState(JSON.stringify({ ...s, budgets: { 식비: 0 } })), /예산/);
+});
+
+const bank = { id: 'bank', name: '통장', kind: '은행', opening: 100000 };
+const card = { id: 'card', name: '카드', kind: '카드', opening: 0 };
+const moves = [
+  { ...tx('a', '2026-12-24', 3000000, 'income', '월급'), account: 'bank' },
+  { ...tx('b', '2026-12-25', 50000), account: 'card' },
+  { ...tx('c', '2026-12-26', 20000, 'transfer', '이체'), account: 'bank', to: 'card' },
+  { ...tx('d', '2027-01-05', 999, 'expense'), account: 'bank' },
+];
+test('자산 잔액: 이체는 옮기기만 하고 미래 내역은 아직 빼지 않는다', () => {
+  const s = accountSummary([bank, card], moves, '2026-12-30');
+  assert.deepEqual(s.items.map((a) => a.balance), [3080000, -30000]);
+  assert.deepEqual([s.plus, s.minus, s.net], [3080000, -30000, 3050000]);
+});
+test('이체는 수입과 지출 합계에 들어가지 않는다', () => {
+  const s = summarize(moves, dec);
+  assert.deepEqual([s.income, s.expense], [3000000, 50999]);
+});
+test('자산과 이체 백업: 왕복은 같고, 없는 자산이나 같은 자산 이체는 거부', () => {
+  const s = { ...emptyState(), accounts: [bank, card], txs: moves };
+  assert.deepEqual(parseState(JSON.stringify(s)), s);
+  for (const bad of [{ ...moves[2], to: 'bank' }, { ...moves[2], to: 'x' }, { ...moves[0], account: 'x' }]) {
+    assert.throws(() => parseState(JSON.stringify({ ...s, txs: [bad] })), /1번째 내역/);
+  }
+});
+test('주별 보기는 기간을 빈틈없이 나눈다', () => {
+  const w = weeksOf(dec);
+  assert.deepEqual(w[0], { start: '2026-12-24', end: '2026-12-26' });
+  assert.deepEqual(w.at(-1), { start: '2027-01-24', end: '2027-01-24' });
+  assert.equal(w.length, 6);
 });
