@@ -1,0 +1,11 @@
+{
+  "name": "월급달", "short_name": "월급달", "lang": "ko",
+  "description": "월급날부터 다음 월급날까지를 한 달로 보는 가계부",
+  "id": "./", "start_url": "./", "scope": "./", "display": "standalone",
+  "background_color": "#f1f4f6", "theme_color": "#17344f",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
