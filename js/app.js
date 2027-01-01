@@ -613,7 +613,7 @@ function preview(read, replace) {
     kids.push(el('h3', { textContent: `새 자산 ${active.length}개${hiddenCount ? `, 숨긴 자산 ${hiddenCount}개` : ''}` }));
     if (r.exactBalance) {
       const { items } = accountSummary(active, r.txs, today);
-      kids.push(el('p', { className: 'hint', textContent: '편한가계부의 잔액과 같은지 비교해 보세요. 지우거나 숨긴 자산은 옛 내역 때문에 숨긴 채로 가져와요.' }),
+      kids.push(el('p', { className: 'hint', textContent: '편한가계부의 잔액과 같은지 비교해 보세요. 지운 자산은 옛 내역 때문에 숨긴 채로 가져와요.' }),
         el('ul', { className: 'facts' }, ...items.map((a) => imLine(`${a.name} (${a.kind})`, won(a.balance)))));
     } else {
       kids.push(el('p', { className: 'hint', textContent: active.map((a) => `${a.name}(${a.kind})`).join(', ') }),

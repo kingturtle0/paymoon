@@ -1,6 +1,6 @@
 // 편한가계부 전용 백업(.mmbak, iOS판)을 월급달 내역으로 바꾼다. 아래 뜻은 실제 백업 파일의 값과 잔액을 맞춰 보며 확인했다.
 //   ZDO_TYPE  0 수입, 1 지출, 3 이체 출금, 4 이체 입금(3과 짝), 7 잔액 늘림, 8 잔액 줄임
-//   ZISDEL    내역: 1이면 지움. 자산: 0이면 사용 중, 나머지는 지웠거나 숨김
+//   ZISDEL    내역: 1이면 지움. 자산: 0은 사용 중, 1은 지움, 3은 목록에서만 숨김(총자산에는 들어감)
 import { addDays, isValidDate } from './cycle.js';
 import { guessKind, sameTx } from './import.js';
 
@@ -37,7 +37,7 @@ export function convertMmbak(db, state) {
     const same = state.accounts.find((x) => x.id === a.ZUID) ?? state.accounts.find((x) => x.name.trim() === name);
     idOf.set(a.ZUID, same?.id ?? a.ZUID);
     if (!same) {
-      accounts.push({ id: a.ZUID, name, kind: KIND[groups.get(a.ZGROUPUID)] ?? guessKind(name), opening: opening.get(a.ZUID) ?? 0, ...(a.ZISDEL ? { hidden: true } : {}) });
+      accounts.push({ id: a.ZUID, name, kind: KIND[groups.get(a.ZGROUPUID)] ?? guessKind(name), opening: opening.get(a.ZUID) ?? 0, ...(a.ZISDEL && a.ZISDEL !== 3 ? { hidden: true } : {}) });
     }
   }
 
