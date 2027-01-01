@@ -63,7 +63,7 @@ export function guessKind(name) {
   return rules.find(([re]) => re.test(name))?.[1] ?? '은행';
 }
 
-const sameTx = (t) => [t.date, t.type, t.amount, t.category, t.account ?? '', t.to ?? '', t.memo].join('\u0001');
+export const sameTx = (t) => [t.date, t.type, t.amount, t.category, t.account ?? '', t.to ?? '', t.memo].join('\u0001');
 
 /**
  * sheets: readTable 결과, state: 지금 상태, newId: 새 id를 만드는 함수
@@ -98,6 +98,7 @@ export function convert(sheets, state, newId) {
   };
 
   const parsed = [];
+  let flipped = 0;
   for (const { r, line } of body) {
     const skip = (why) => skipped.push({ line, why });
     const kind = typeOf(cell(r, 'type'));
@@ -123,6 +124,7 @@ export function convert(sheets, state, newId) {
       continue;
     }
     // 음수 지출은 환불, 음수 수입은 돌려준 돈이다. 합계가 같도록 반대 종류로 적는다.
+    if (amount < 0) flipped++;
     const type = amount > 0 ? kind : kind === 'income' ? 'expense' : 'income';
     const sub = cell(r, 'sub');
     parsed.push({ line, kind, date, type, amount: Math.abs(amount), category: category || '기타', from: account, memo: [sub, ...detail].filter(Boolean).join(', ') });
@@ -154,5 +156,5 @@ export function convert(sheets, state, newId) {
   }
   // 파일이 최신순이어도 날짜순으로 저장한다.
   txs.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-  return { txs, accounts, duplicates, skipped };
+  return { txs, accounts, duplicates, skipped, flipped };
 }

@@ -13,7 +13,9 @@ export const usesAccount = (tx, id) => tx.account === id || tx.to === id;
 
 export function accountSummary(accounts, txs, today) {
   const items = accounts.map((a) => ({ ...a, balance: a.opening + flowOf(a.id, txs, today) }));
-  const plus = items.reduce((s, a) => s + Math.max(a.balance, 0), 0);
-  const minus = items.reduce((s, a) => s + Math.min(a.balance, 0), 0);
+  // 숨긴 자산은 더 쓰지 않는 자산이라 순자산에서 뺀다.
+  const shown = items.filter((a) => !a.hidden);
+  const plus = shown.reduce((s, a) => s + Math.max(a.balance, 0), 0);
+  const minus = shown.reduce((s, a) => s + Math.min(a.balance, 0), 0);
   return { items, plus, minus, net: plus + minus };
 }

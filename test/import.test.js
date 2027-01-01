@@ -62,8 +62,7 @@ test('CSV: 따옴표, 줄바꿈, EUC-KR', async () => {
   const euc = new Uint8Array([0xb3, 0xaf, 0xc2, 0xa5, 0x2c, 0x31]);
   assert.deepEqual((await readTable(euc.buffer))[0].rows, [['날짜', '1']]);
 });
-test('앱 전용 백업과 옛날 엑셀은 이유를 알려준다', async () => {
-  await assert.rejects(readTable(new TextEncoder().encode('SQLite format 3\0').buffer), /엑셀로 내보낸/);
+test('옛날 엑셀은 이유를 알려준다', async () => {
   await assert.rejects(readTable(new Uint8Array([0xd0, 0xcf, 0x11, 0xe0]).buffer), /xlsx로/);
 });
 test('자산 종류 추측', () => assert.deepEqual(['티머니 선불카드', '국민카드', 'ISA', '청약', '지갑', '월급'].map(guessKind), ['선불카드', '카드', '투자', '저축', '현금', '은행']));

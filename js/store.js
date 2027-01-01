@@ -52,7 +52,7 @@ export function parseState(text) {
       && KINDS.includes(a.kind) && Number.isSafeInteger(a.opening);
     if (!ok) throw new Error(`${i + 1}번째 자산이 올바르지 않아요.`);
     accountIds.add(a.id);
-    return { id: a.id, name: a.name, kind: a.kind, opening: a.opening };
+    return { id: a.id, name: a.name, kind: a.kind, opening: a.opening, ...(a.hidden === true ? { hidden: true } : {}) };
   });
   const ids = new Set();
   const txs = raw.txs.map((t, i) => {

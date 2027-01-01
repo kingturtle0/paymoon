@@ -67,8 +67,8 @@
     <ul id="paydays"></ul>
     <p class="error" id="set-error" role="alert"></p>
     <h3>다른 가계부에서 가져오기</h3>
-    <p class="hint">편한가계부에서 엑셀로 내보낸 파일(xlsx)이나 CSV를 고르세요. 파일은 이 기기 안에서만 읽어요. 저장하기 전에 결과를 먼저 보여드려요.</p>
-    <div class="row"><button id="import-other">엑셀 파일 고르기</button><input type="file" id="table-file" hidden></div>
+    <p class="hint">편한가계부 백업(mmbak)이나 엑셀(xlsx), CSV 파일을 고르세요. 아이폰용 편한가계부라면 mmbak이 가장 정확해요. 파일은 이 기기 안에서만 읽어요. 저장하기 전에 결과를 먼저 보여드려요.</p>
+    <div class="row"><button id="import-other">가져올 파일 고르기</button><input type="file" id="table-file" hidden></div>
     <h3>백업</h3>
     <p class="hint">내역은 이 기기에만 저장돼요. 브라우저 데이터를 지우면 함께 사라지니 가끔 파일로 받아 두세요.</p>
     <div class="row"><button id="export">백업 파일 받기</button><button id="import">백업에서 복원</button><input type="file" id="file" accept=".json,application/json" hidden></div>
@@ -112,6 +112,7 @@
     <label class="field">지금 잔액<span class="amount"><input name="balance" inputmode="numeric" autocomplete="off" placeholder="0"><span>원</span></span></label>
     <p class="hint">투자 평가액이 바뀌었을 때도 여기서 고치세요. 수입이나 지출로 잡히지 않아요.</p>
     <label class="check"><input type="checkbox" name="debt"> 갚아야 할 돈이에요 (카드값, 대출)</label>
+    <label class="check"><input type="checkbox" name="hide"> 더 쓰지 않는 자산이라 숨기기</label>
     <p class="error" id="ac-error" role="alert"></p>
     <div class="actions"><button type="button" id="ac-delete" class="danger">삭제</button><button type="button" data-close>취소</button><button class="primary">저장</button></div>
   </form>

@@ -66,6 +66,7 @@ nav button { flex:1; max-width:140px; min-height:60px; border:0; border-radius:0
 nav svg { display:block; width:24px; height:24px; margin:0 auto 2px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
 nav button[aria-pressed=true] { color:var(--brand); font-weight:600; } nav :focus-visible, nav button:focus-visible { outline-offset:-3px; }
 #totals { display:flex; gap:8px; margin-top:14px; } #totals div { flex:1; min-width:0; } #totals dt { font-size:13px; color:var(--soft); } #totals dd { font-size:15px; }
+#settings { overflow-wrap:anywhere; } .hidden-assets { margin-top:18px; } .hidden-assets summary { min-height:48px; } .facts span:first-child { min-width:0; overflow-wrap:anywhere; } .facts .num { white-space:nowrap; } .check input { flex:none; }
 #im-body { margin-top:10px; } .facts { list-style:none; padding:0; margin-top:8px; } .facts li { display:flex; justify-content:space-between; gap:12px; padding:6px 0; border-bottom:1px solid var(--line); font-size:15px; }
 #settings { padding-top:16px; }
 .cal { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:3px; margin-top:12px; }

@@ -4,6 +4,8 @@ import { inPeriod, summarize, allowance, previousExpense, budgetStatus, weeksOf 
 import { pendingFixed, occurrenceId } from './fixed.js';
 import { KINDS, accountSummary, flowOf, usesAccount } from './accounts.js';
 import { readTable } from './xlsx.js';
+import { isSqlite, openSqlite } from './sqlite.js';
+import { convertMmbak } from './mmbak.js';
 import { convert } from './import.js';
 import { categoriesOf, emptyState, load, save, parseState, rawBackup } from './store.js';
 
@@ -177,8 +179,11 @@ function weeklyView(range) {
 
 function assetsView() {
   const { items, plus, minus, net } = accountSummary(state.accounts, state.txs, today);
+  const hidden = items.filter((a) => a.hidden);
+  const row = (a) => el('button', { className: 'tx', onclick: () => openAccount(a) },
+    el('span', { className: 'what', textContent: a.name }), el('span', { className: 'num', textContent: won(a.balance) }));
   const add = el('div', { className: 'row' }, el('button', { id: 'add-account', textContent: '자산 추가', onclick: () => openAccount() }),
-    ...(items.length > 1 ? [el('button', { id: 'move', textContent: '자산끼리 옮기기', onclick: () => openTx(null, null, 'transfer') })] : []));
+    ...(items.filter((a) => !a.hidden).length > 1 ? [el('button', { id: 'move', textContent: '자산끼리 옮기기', onclick: () => openTx(null, null, 'transfer') })] : []));
   if (!items.length) {
     return [el('p', { className: 'empty', textContent: '통장, 카드, 현금을 등록하면 잔액을 자동으로 계산해요. 내역을 적을 때 어디서 나간 돈인지 고를 수 있어요.' }), add];
   }
@@ -186,12 +191,13 @@ function assetsView() {
     el('div', { className: 'net' }, el('p', { textContent: '순자산' }), el('strong', { className: 'num', textContent: won(net) }),
       el('p', { textContent: `가진 돈 ${won(plus)}, 갚을 돈 ${won(-minus)}` })),
     ...KINDS.flatMap((kind) => {
-      const list = items.filter((a) => a.kind === kind);
+      const list = items.filter((a) => a.kind === kind && !a.hidden);
       if (!list.length) return [];
       return [el('div', { className: 'day' }, el('span', { textContent: kind }), el('span', { className: 'num', textContent: won(list.reduce((s, a) => s + a.balance, 0)) })),
-        el('div', { className: 'group' }, ...list.map((a) => el('button', { className: 'tx', onclick: () => openAccount(a) },
-          el('span', { className: 'what', textContent: a.name }), el('span', { className: 'num', textContent: won(a.balance) }))))];
+        el('div', { className: 'group' }, ...list.map(row))];
     }),
+    ...(hidden.length ? [el('details', { className: 'week group hidden-assets' }, el('summary', {}, el('span', { textContent: `숨긴 자산 ${hidden.length}개` }),
+      el('small', { textContent: '순자산에 넣지 않아요' })), ...hidden.map(row))] : []),
     add,
   ];
 }
@@ -291,17 +297,21 @@ function drawAccounts(t) {
   const type = form.type.value;
   const transfer = type === 'transfer';
   const last = t ?? state.txs.findLast((x) => x.type === type);
-  const options = () => state.accounts.map((a) => el('option', { value: a.id, textContent: a.name }));
+  // 숨긴 자산은 그 자산을 쓴 내역을 고칠 때만 보인다.
+  const usable = state.accounts.filter((a) => !a.hidden || a.id === t?.account || a.id === t?.to);
+  const options = () => usable.map((a) => el('option', { value: a.id, textContent: a.name }));
   form.account.replaceChildren(...(transfer ? [] : [el('option', { value: '', textContent: '선택 안 함' })]), ...options());
   form.to.replaceChildren(...options());
-  form.account.value = last?.account ?? (transfer ? state.accounts[0]?.id ?? '' : '');
-  form.to.value = last?.to ?? state.accounts.find((a) => a.id !== form.account.value)?.id ?? '';
+  form.account.value = last?.account ?? (transfer ? usable[0]?.id ?? '' : '');
+  form.to.value = last?.to ?? usable.find((a) => a.id !== form.account.value)?.id ?? '';
   $('l-account').textContent = transfer ? '보내는 곳' : '자산';
-  $('f-account').hidden = !state.accounts.length;
-  $('f-to').hidden = !transfer || !state.accounts.length;
+  if (form.account.selectedIndex < 0) form.account.selectedIndex = 0;
+  if (form.to.selectedIndex < 0) form.to.selectedIndex = 0;
+  $('f-account').hidden = !usable.length;
+  $('f-to').hidden = !transfer || !usable.length;
   $('cat-set').hidden = transfer;
   $('tx-move').hidden = !transfer;
-  $('tx-error').textContent = transfer && state.accounts.length < 2 ? '이체하려면 자산 메뉴에서 자산을 두 개 이상 등록해 주세요.' : '';
+  $('tx-error').textContent = transfer && usable.length < 2 ? '이체하려면 자산 메뉴에서 자산을 두 개 이상 등록해 주세요.' : '';
 }
 function drawCycleHint() {
   const d = form.date.value;
@@ -518,6 +528,7 @@ function openAccount(a = null) {
   ac.elements.name.value = a?.name ?? '';
   ac.kind.value = a?.kind ?? '은행';
   ac.balance.value = a?.balance ? Math.abs(a.balance).toLocaleString('ko-KR') : '';
+  ac.hide.checked = Boolean(a?.hidden);
   ac.debt.checked = Boolean(a && a.balance < 0);
   $('ac-error').textContent = '';
   $('ac-delete').hidden = !a;
@@ -530,7 +541,7 @@ ac.addEventListener('submit', (e) => {
   const id = editingAccount?.id ?? newId();
   const balance = Number(digits(ac.balance.value)) * (ac.debt.checked ? -1 : 1);
   // 사용자는 지금 잔액을 적는다. 이미 적힌 내역만큼 빼서 처음 금액을 역산한다.
-  const a = { id, name, kind: ac.kind.value, opening: balance - flowOf(id, state.txs, today) };
+  const a = { id, name, kind: ac.kind.value, opening: balance - flowOf(id, state.txs, today), ...(ac.hide.checked ? { hidden: true } : {}) };
   const accounts = editingAccount ? state.accounts.map((x) => (x.id === id ? a : x)) : [...state.accounts, a];
   if (!commit({ ...state, accounts })) return;
   $('ac-dialog').close();
@@ -540,7 +551,7 @@ ac.addEventListener('submit', (e) => {
 $('ac-delete').onclick = () => {
   const { id, name } = editingAccount;
   const n = state.txs.filter((t) => usesAccount(t, id)).length;
-  if (n) { $('ac-error').textContent = `내역 ${n}건에서 쓰고 있어 삭제할 수 없어요. 그 내역의 자산을 먼저 바꿔 주세요.`; return; }
+  if (n) { $('ac-error').textContent = `내역 ${n}건에서 쓰고 있어 삭제할 수 없어요. 더 쓰지 않는 자산이면 숨기기를 켜 주세요.`; return; }
   if (!confirm(`${name} 자산을 삭제할까요?`) || !commit({ ...state, accounts: state.accounts.filter((x) => x.id !== id) })) return;
   $('ac-dialog').close();
   render();
@@ -569,47 +580,81 @@ $('bg-form').addEventListener('submit', (e) => {
 // ---- 다른 가계부에서 가져오기
 let incoming = null;
 $('import-other').onclick = () => $('table-file').click();
+const imLine = (k, v) => el('li', {}, el('span', { textContent: k }), el('span', { className: 'num', textContent: v }));
+const n = (x) => x.toLocaleString('ko-KR');
+const ymd = (d) => `${d.slice(0, 4)}년 ${md(d)}`;
+
+/** 저장하지 않고 결과만 보여준다. replace면 지금 내역과 자산이 없다고 보고 계산한다. */
+function preview(read, replace) {
+  const base = replace ? { ...state, accounts: [], txs: [] } : state;
+  const r = read(base);
+  const total = (type) => r.txs.reduce((s, t) => s + (t.type === type ? t.amount : 0), 0);
+  const count = (type) => n(r.txs.filter((t) => t.type === type).length);
+  const reasons = new Map();
+  for (const s of r.skipped) reasons.set(s.why, [...(reasons.get(s.why) ?? []), s.line]);
+  const active = r.accounts.filter((a) => !a.hidden);
+  const hiddenCount = r.accounts.length - active.length;
+  const kids = [
+    el('p', { textContent: r.txs.length ? `${ymd(r.txs[0].date)}부터 ${ymd(r.txs.at(-1).date)}까지 ${n(r.txs.length)}건을 추가해요.` : '새로 추가할 내역이 없어요.' }),
+    el('ul', { className: 'facts' }, ...['income', 'expense', 'transfer'].map((t, i) => imLine(`${['수입', '지출', '이체'][i]} ${count(t)}건`, won(total(t)))),
+      ...(r.duplicates ? [imLine('이미 있어서 뺀 내역', `${n(r.duplicates)}건`)] : []),
+      ...(r.deleted ? [imLine('원래 앱에서 지워서 뺀 내역', `${n(r.deleted)}건`)] : []),
+      ...(r.flipped ? [imLine('음수 금액이라 수입·지출을 바꾼 내역', `${n(r.flipped)}건`)] : [])),
+  ];
+  if (state.txs.length || state.accounts.length) {
+    const box = el('input', { type: 'checkbox', id: 'im-replace', checked: replace, onchange: () => preview(read, box.checked) });
+    kids.push(el('label', { className: 'check' }, box, ` 지금 월급달에 있는 내역 ${n(state.txs.length)}건과 자산 ${n(state.accounts.length)}개를 지우고 이 파일로 바꾸기`));
+  }
+  if (reasons.size) {
+    kids.push(el('h3', { textContent: `가져오지 못하는 내역 ${n(r.skipped.length)}건` }), el('ul', { className: 'facts' },
+      ...[...reasons].map(([why, lines]) => imLine(why, `${n(lines.length)}건 (${lines.slice(0, 3).join(', ')}${lines.length > 3 ? '…' : ''}번째 줄)`))));
+  }
+  if (r.accounts.length) {
+    kids.push(el('h3', { textContent: `새 자산 ${active.length}개${hiddenCount ? `, 숨긴 자산 ${hiddenCount}개` : ''}` }));
+    if (r.exactBalance) {
+      const { items } = accountSummary(active, r.txs, today);
+      kids.push(el('p', { className: 'hint', textContent: '편한가계부의 잔액과 같은지 비교해 보세요. 지우거나 숨긴 자산은 옛 내역 때문에 숨긴 채로 가져와요.' }),
+        el('ul', { className: 'facts' }, ...items.map((a) => imLine(`${a.name} (${a.kind})`, won(a.balance)))));
+    } else {
+      kids.push(el('p', { className: 'hint', textContent: active.map((a) => `${a.name}(${a.kind})`).join(', ') }),
+        el('p', { className: 'hint', textContent: '파일에는 현재 잔액이 없어요. 가져온 뒤 자산 메뉴에서 지금 잔액과 종류를 맞춰 주세요.' }));
+    }
+  }
+  $('im-body').replaceChildren(...kids);
+  incoming = r.txs.length || r.accounts.length ? { ...r, base } : null;
+  $('im-save').hidden = !incoming;
+}
+
 $('table-file').onchange = async () => {
   const f = $('table-file').files[0];
   $('table-file').value = '';
   if (!f) return;
   incoming = null;
-  const line = (k, v) => el('li', {}, el('span', { textContent: k }), el('span', { className: 'num', textContent: v }));
-  const show = (...kids) => $('im-body').replaceChildren(...kids);
   $('im-save').hidden = true;
-  show(el('p', { className: 'hint', textContent: '파일을 읽고 있어요.' }));
+  $('im-body').replaceChildren(el('p', { className: 'hint', textContent: '파일을 읽고 있어요.' }));
   $('im-dialog').showModal();
   try {
-    const r = convert(await readTable(await f.arrayBuffer()), state, newId);
-    const total = (type) => r.txs.reduce((s, t) => s + (t.type === type ? t.amount : 0), 0);
-    const count = (type) => r.txs.filter((t) => t.type === type).length;
-    const reasons = Map.groupBy ? [...Map.groupBy(r.skipped, (s) => s.why)] : [...new Set(r.skipped.map((s) => s.why))].map((w) => [w, r.skipped.filter((s) => s.why === w)]);
-    show(
-      r.txs.length ? el('p', { textContent: `${r.txs[0].date.slice(0, 4)}년 ${md(r.txs[0].date)}부터 ${r.txs.at(-1).date.slice(0, 4)}년 ${md(r.txs.at(-1).date)}까지 ${r.txs.length.toLocaleString('ko-KR')}건을 추가해요.` })
-        : el('p', { textContent: '새로 추가할 내역이 없어요.' }),
-      el('ul', { className: 'facts' }, line(`수입 ${count('income')}건`, won(total('income'))), line(`지출 ${count('expense')}건`, won(total('expense'))),
-        line(`이체 ${count('transfer')}건`, won(total('transfer'))),
-        ...(r.duplicates ? [line('이미 있어서 뺀 내역', `${r.duplicates}건`)] : [])),
-      ...(r.accounts.length ? [el('h3', { textContent: `새 자산 ${r.accounts.length}개` }), el('p', { className: 'hint', textContent: r.accounts.map((a) => `${a.name}(${a.kind})`).join(', ') }),
-        el('p', { className: 'hint', textContent: '파일에는 현재 잔액이 없어요. 가져온 뒤 자산 메뉴에서 지금 잔액과 종류를 맞춰 주세요.' })] : []),
-      ...(reasons.length ? [el('h3', { textContent: `가져오지 못하는 줄 ${r.skipped.length}개` }), el('ul', { className: 'facts' },
-        ...reasons.map(([why, list]) => line(why, `${list.length}개 (${list.slice(0, 3).map((s) => s.line).join(', ')}${list.length > 3 ? '…' : ''}번째 줄)`)))] : []));
-    if (r.txs.length) { incoming = r; $('im-save').hidden = false; }
-  } catch (e) { show(el('p', { className: 'error', textContent: e instanceof Error && /[가-힣]/.test(e.message) ? e.message : '파일을 읽지 못했어요. 엑셀(xlsx)이나 CSV 파일인지 확인해 주세요.' })); }
+    const buf = await f.arrayBuffer();
+    let read;
+    if (isSqlite(buf)) { const db = openSqlite(buf); read = (base) => convertMmbak(db, base); } else { const table = await readTable(buf); read = (base) => convert(table, base, newId); }
+    preview(read, false);
+  } catch (e) {
+    $('im-body').replaceChildren(el('p', { className: 'error', textContent: e instanceof Error && /[가-힣]/.test(e.message) ? e.message : '파일을 읽지 못했어요. 편한가계부 백업(mmbak)이나 엑셀(xlsx), CSV 파일인지 확인해 주세요.' }));
+  }
 };
 $('im-save').onclick = () => {
   if (!incoming) return;
   const before = state;
-  const { txs, accounts } = incoming;
+  const { txs, accounts, base } = incoming;
   // 쓰던 데이터를 다시 읽을 수 있는지 저장 전에 검사한다.
   let next;
-  try { next = parseState(JSON.stringify({ ...state, accounts: [...state.accounts, ...accounts], txs: [...state.txs, ...txs] })); } catch (e) { toast(e.message); return; }
+  try { next = parseState(JSON.stringify({ ...base, accounts: [...base.accounts, ...accounts], txs: [...base.txs, ...txs] })); } catch (e) { toast(e.message); return; }
   if (!commit(next)) return;
   incoming = null;
   render();
   $('im-save').hidden = true;
   $('im-body').replaceChildren(
-    el('p', { textContent: `${txs.length.toLocaleString('ko-KR')}건을 가져왔어요. 합계가 원래 가계부와 맞는지 확인해 주세요.` }),
+    el('p', { textContent: `내역 ${n(txs.length)}건을 가져왔어요. 합계가 원래 가계부와 맞는지 확인해 주세요.` }),
     el('div', { className: 'row' }, el('button', { id: 'im-undo', textContent: '가져오기 취소하고 되돌리기', onclick: () => {
       if (commit(before)) { render(); $('im-dialog').close(); toast('가져오기 전으로 되돌렸어요'); }
     } })));

@@ -92,9 +92,7 @@ export function parseDelimited(text) {
 
 export async function readTable(buf) {
   const bytes = new Uint8Array(buf);
-  const head = String.fromCharCode(...bytes.slice(0, 15));
-  if (head.startsWith('PK')) return readXlsx(buf);
-  if (head.startsWith('SQLite format 3')) throw new Error('앱 전용 백업 파일이라 읽을 수 없어요. 편한가계부에서 엑셀로 내보낸 파일을 골라 주세요.');
+  if (bytes[0] === 0x50 && bytes[1] === 0x4b) return readXlsx(buf);
   if (bytes[0] === 0xd0 && bytes[1] === 0xcf) throw new Error('옛날 엑셀(xls) 파일이에요. 엑셀이나 Numbers에서 xlsx로 다시 저장해 주세요.');
   const text = decodeText(bytes);
   if (text.includes('\0')) throw new Error('읽을 수 없는 파일이에요. 엑셀(xlsx)이나 CSV 파일을 골라 주세요.');
