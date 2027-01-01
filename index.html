@@ -66,6 +66,9 @@
     <p class="hint">임시공휴일이나 회사 사정으로 다른 날 들어왔다면 날짜를 고치세요. 그 달만 바뀝니다.</p>
     <ul id="paydays"></ul>
     <p class="error" id="set-error" role="alert"></p>
+    <h3>다른 가계부에서 가져오기</h3>
+    <p class="hint">편한가계부에서 엑셀로 내보낸 파일(xlsx)이나 CSV를 고르세요. 파일은 이 기기 안에서만 읽어요. 저장하기 전에 결과를 먼저 보여드려요.</p>
+    <div class="row"><button id="import-other">엑셀 파일 고르기</button><input type="file" id="table-file" hidden></div>
     <h3>백업</h3>
     <p class="hint">내역은 이 기기에만 저장돼요. 브라우저 데이터를 지우면 함께 사라지니 가끔 파일로 받아 두세요.</p>
     <div class="row"><button id="export">백업 파일 받기</button><button id="import">백업에서 복원</button><input type="file" id="file" accept=".json,application/json" hidden></div>
@@ -91,6 +94,7 @@
     </div>
     <label class="field">금액<span class="amount"><input name="amount" inputmode="numeric" autocomplete="off" placeholder="0"><span>원</span></span></label>
     <fieldset id="cat-set"><legend>분류</legend><div id="cats"></div></fieldset>
+    <p class="hint" id="tx-move">저축에서 투자로 옮길 때처럼 내 자산 사이에서 움직인 돈이에요. 수입과 지출에 들어가지 않아요.</p>
     <div class="pair"><label class="field" id="f-account"><span id="l-account">자산</span><select name="account"></select></label><label class="field" id="f-to">받는 곳<select name="to"></select></label></div>
     <label class="field">날짜<input name="date" type="date" required></label>
     <p id="tx-cycle" class="hint"></p>
@@ -106,10 +110,18 @@
     <label class="field">이름<input name="name" maxlength="30" autocomplete="off" placeholder="예: 월급 통장"></label>
     <label class="field">종류<select name="kind"></select></label>
     <label class="field">지금 잔액<span class="amount"><input name="balance" inputmode="numeric" autocomplete="off" placeholder="0"><span>원</span></span></label>
+    <p class="hint">투자 평가액이 바뀌었을 때도 여기서 고치세요. 수입이나 지출로 잡히지 않아요.</p>
     <label class="check"><input type="checkbox" name="debt"> 갚아야 할 돈이에요 (카드값, 대출)</label>
     <p class="error" id="ac-error" role="alert"></p>
     <div class="actions"><button type="button" id="ac-delete" class="danger">삭제</button><button type="button" data-close>취소</button><button class="primary">저장</button></div>
   </form>
+</dialog>
+<dialog id="im-dialog" aria-labelledby="im-title">
+  <div class="sheet">
+    <h2 id="im-title">가져오기</h2>
+    <div id="im-body" aria-live="polite"></div>
+    <div class="actions"><button type="button" data-close>닫기</button><button type="button" id="im-save" class="primary">가져오기</button></div>
+  </div>
 </dialog>
 <dialog id="bg-dialog" aria-labelledby="bg-title">
   <form id="bg-form" novalidate>

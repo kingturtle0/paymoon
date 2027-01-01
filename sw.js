@@ -1,7 +1,7 @@
 // 온라인이면 최신 파일, 오프라인이면 마지막으로 받은 파일을 쓴다.
-const CACHE = 'paymoon-4';
+const CACHE = 'paymoon-5';
 const FILES = ['./', 'style.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
-  'js/accounts.js', 'js/app.js', 'js/cycle.js', 'js/fixed.js', 'js/holidays.js', 'js/stats.js', 'js/store.js'];
+  'js/accounts.js', 'js/app.js', 'js/cycle.js', 'js/fixed.js', 'js/holidays.js', 'js/stats.js', 'js/import.js', 'js/store.js', 'js/xlsx.js'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys()
   // 같은 주소를 쓰는 다른 앱의 캐시는 건드리지 않는다.

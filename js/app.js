@@ -3,7 +3,9 @@ import { HOLIDAYS, HOLIDAY_YEARS } from './holidays.js';
 import { inPeriod, summarize, allowance, previousExpense, budgetStatus, weeksOf } from './stats.js';
 import { pendingFixed, occurrenceId } from './fixed.js';
 import { KINDS, accountSummary, flowOf, usesAccount } from './accounts.js';
-import { CATEGORIES, emptyState, load, save, parseState, rawBackup } from './store.js';
+import { readTable } from './xlsx.js';
+import { convert } from './import.js';
+import { categoriesOf, emptyState, load, save, parseState, rawBackup } from './store.js';
 
 const $ = (id) => document.getElementById(id);
 const won = (n) => `${n.toLocaleString('ko-KR')}원`;
@@ -175,7 +177,8 @@ function weeklyView(range) {
 
 function assetsView() {
   const { items, plus, minus, net } = accountSummary(state.accounts, state.txs, today);
-  const add = el('div', { className: 'row' }, el('button', { id: 'add-account', textContent: '자산 추가', onclick: () => openAccount() }));
+  const add = el('div', { className: 'row' }, el('button', { id: 'add-account', textContent: '자산 추가', onclick: () => openAccount() }),
+    ...(items.length > 1 ? [el('button', { id: 'move', textContent: '자산끼리 옮기기', onclick: () => openTx(null, null, 'transfer') })] : []));
   if (!items.length) {
     return [el('p', { className: 'empty', textContent: '통장, 카드, 현금을 등록하면 잔액을 자동으로 계산해요. 내역을 적을 때 어디서 나간 돈인지 고를 수 있어요.' }), add];
   }
@@ -278,7 +281,7 @@ const digits = (s) => s.replace(/\D/g, '').slice(0, 12);
 
 function drawCats(selected) {
   if (form.type.value === 'transfer') return;
-  const list = [...CATEGORIES[form.type.value]];
+  const list = categoriesOf(form.type.value, state);
   if (selected && !list.includes(selected)) list.push(selected);
   $('cats').replaceChildren(...list.map((c, i) => el('label', {},
     el('input', { type: 'radio', name: 'category', value: c, checked: selected ? c === selected : i === 0 }), el('span', { textContent: c }))));
@@ -297,6 +300,7 @@ function drawAccounts(t) {
   $('f-account').hidden = !state.accounts.length;
   $('f-to').hidden = !transfer || !state.accounts.length;
   $('cat-set').hidden = transfer;
+  $('tx-move').hidden = !transfer;
   $('tx-error').textContent = transfer && state.accounts.length < 2 ? '이체하려면 자산 메뉴에서 자산을 두 개 이상 등록해 주세요.' : '';
 }
 function drawCycleHint() {
@@ -304,14 +308,14 @@ function drawCycleHint() {
   $('tx-cycle').textContent = C.isValidDate(d) ? `${+C.payKeyOf(d, state.pay).slice(5)}월 월급에서 계산돼요` : '';
 }
 /** t: 수정할 내역, plan: 기록할 고정 지출 예정 건 */
-function openTx(t = null, plan = null) {
+function openTx(t = null, plan = null, type = 'expense') {
   editing = t?.id ?? null;
   confirming = plan;
   if (plan) t = { type: 'expense', amount: plan.amount, date: plan.date > today ? today : plan.date, category: plan.category, memo: plan.name };
   $('tx-title').textContent = plan ? '고정 지출 기록' : t ? '내역 수정' : '내역 추가';
   $('tx-delete').textContent = plan ? '이번엔 건너뛰기' : '삭제';
   const range = C.period(state.mode, key, state.pay);
-  form.type.value = t?.type ?? 'expense';
+  form.type.value = t?.type ?? type;
   form.amount.value = t ? t.amount.toLocaleString('ko-KR') : '';
   form.date.value = t?.date ?? (view === 'calendar' ? pickedIn(range) : today >= range.start && today <= range.end ? today : range.start);
   form.memo.value = t?.memo ?? '';
@@ -452,7 +456,7 @@ fx.day.append(...Array.from({ length: 31 }, (_, i) => el('option', { value: i + 
 function openFixed(f = null) {
   editingFixed = f;
   $('fx-title').textContent = f ? '고정 지출 수정' : '고정 지출 추가';
-  const cats = [...new Set([...CATEGORIES.expense, ...(f ? [f.category] : [])])];
+  const cats = [...new Set([...categoriesOf('expense', state), ...(f ? [f.category] : [])])];
   fx.category.replaceChildren(...cats.map((c) => el('option', { value: c, textContent: c })));
   fx.elements.name.value = f?.name ?? '';
   fx.amount.value = f ? f.amount.toLocaleString('ko-KR') : '';
@@ -544,7 +548,7 @@ $('ac-delete').onclick = () => {
 
 // ---- 예산
 function openBudgets() {
-  const names = [...new Set([...CATEGORIES.expense, ...Object.keys(state.budgets)])];
+  const names = [...new Set([...categoriesOf('expense', state), ...Object.keys(state.budgets)])];
   $('bg-fields').replaceChildren(...names.map((name) => el('label', { className: 'budget' }, el('span', { textContent: name }),
     commaInput(el('input', { name, inputMode: 'numeric', autocomplete: 'off', placeholder: '없음', value: state.budgets[name]?.toLocaleString('ko-KR') ?? '' })), el('span', { textContent: '원' }))));
   $('bg-dialog').showModal();
@@ -561,6 +565,55 @@ $('bg-form').addEventListener('submit', (e) => {
   render();
   toast('예산을 저장했어요');
 });
+
+// ---- 다른 가계부에서 가져오기
+let incoming = null;
+$('import-other').onclick = () => $('table-file').click();
+$('table-file').onchange = async () => {
+  const f = $('table-file').files[0];
+  $('table-file').value = '';
+  if (!f) return;
+  incoming = null;
+  const line = (k, v) => el('li', {}, el('span', { textContent: k }), el('span', { className: 'num', textContent: v }));
+  const show = (...kids) => $('im-body').replaceChildren(...kids);
+  $('im-save').hidden = true;
+  show(el('p', { className: 'hint', textContent: '파일을 읽고 있어요.' }));
+  $('im-dialog').showModal();
+  try {
+    const r = convert(await readTable(await f.arrayBuffer()), state, newId);
+    const total = (type) => r.txs.reduce((s, t) => s + (t.type === type ? t.amount : 0), 0);
+    const count = (type) => r.txs.filter((t) => t.type === type).length;
+    const reasons = Map.groupBy ? [...Map.groupBy(r.skipped, (s) => s.why)] : [...new Set(r.skipped.map((s) => s.why))].map((w) => [w, r.skipped.filter((s) => s.why === w)]);
+    show(
+      r.txs.length ? el('p', { textContent: `${r.txs[0].date.slice(0, 4)}년 ${md(r.txs[0].date)}부터 ${r.txs.at(-1).date.slice(0, 4)}년 ${md(r.txs.at(-1).date)}까지 ${r.txs.length.toLocaleString('ko-KR')}건을 추가해요.` })
+        : el('p', { textContent: '새로 추가할 내역이 없어요.' }),
+      el('ul', { className: 'facts' }, line(`수입 ${count('income')}건`, won(total('income'))), line(`지출 ${count('expense')}건`, won(total('expense'))),
+        line(`이체 ${count('transfer')}건`, won(total('transfer'))),
+        ...(r.duplicates ? [line('이미 있어서 뺀 내역', `${r.duplicates}건`)] : [])),
+      ...(r.accounts.length ? [el('h3', { textContent: `새 자산 ${r.accounts.length}개` }), el('p', { className: 'hint', textContent: r.accounts.map((a) => `${a.name}(${a.kind})`).join(', ') }),
+        el('p', { className: 'hint', textContent: '파일에는 현재 잔액이 없어요. 가져온 뒤 자산 메뉴에서 지금 잔액과 종류를 맞춰 주세요.' })] : []),
+      ...(reasons.length ? [el('h3', { textContent: `가져오지 못하는 줄 ${r.skipped.length}개` }), el('ul', { className: 'facts' },
+        ...reasons.map(([why, list]) => line(why, `${list.length}개 (${list.slice(0, 3).map((s) => s.line).join(', ')}${list.length > 3 ? '…' : ''}번째 줄)`)))] : []));
+    if (r.txs.length) { incoming = r; $('im-save').hidden = false; }
+  } catch (e) { show(el('p', { className: 'error', textContent: e instanceof Error && /[가-힣]/.test(e.message) ? e.message : '파일을 읽지 못했어요. 엑셀(xlsx)이나 CSV 파일인지 확인해 주세요.' })); }
+};
+$('im-save').onclick = () => {
+  if (!incoming) return;
+  const before = state;
+  const { txs, accounts } = incoming;
+  // 쓰던 데이터를 다시 읽을 수 있는지 저장 전에 검사한다.
+  let next;
+  try { next = parseState(JSON.stringify({ ...state, accounts: [...state.accounts, ...accounts], txs: [...state.txs, ...txs] })); } catch (e) { toast(e.message); return; }
+  if (!commit(next)) return;
+  incoming = null;
+  render();
+  $('im-save').hidden = true;
+  $('im-body').replaceChildren(
+    el('p', { textContent: `${txs.length.toLocaleString('ko-KR')}건을 가져왔어요. 합계가 원래 가계부와 맞는지 확인해 주세요.` }),
+    el('div', { className: 'row' }, el('button', { id: 'im-undo', textContent: '가져오기 취소하고 되돌리기', onclick: () => {
+      if (commit(before)) { render(); $('im-dialog').close(); toast('가져오기 전으로 되돌렸어요'); }
+    } })));
+};
 
 // ---- 공통
 for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => b.closest('dialog').close();

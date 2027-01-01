@@ -7,6 +7,8 @@ export const CATEGORIES = {
   expense: ['식비', '카페', '교통', '생활', '주거', '통신', '쇼핑', '건강', '문화', '교육', '경조사', '기타'],
   income: ['월급', '부수입', '상여', '용돈', '이자', '기타'],
 };
+/** 기본 분류에 지금까지 쓴 분류를 더한다. 가져온 분류도 새 내역에서 고를 수 있다. */
+export const categoriesOf = (type, state) => [...new Set([...CATEGORIES[type], ...state.txs.filter((t) => t.type === type).map((t) => t.category)])];
 export const emptyState = () => ({ version: 3, mode: 'pay', pay: structuredClone(DEFAULT_PAY), fixed: [], budgets: {}, accounts: [], txs: [] });
 
 const isDay = (n) => Number.isInteger(n) && n >= 1 && n <= 31;
