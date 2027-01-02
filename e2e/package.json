@@ -1,0 +1,9 @@
+{
+  "name": "paymoon-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "firebase emulators:exec --config ../firebase.json --project demo-paymoon --only auth,firestore \"node --test --test-concurrency=4\""
+  },
+  "devDependencies": { "firebase-tools": "14.27.0", "playwright": "1.63.0" }
+}

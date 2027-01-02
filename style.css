@@ -102,3 +102,6 @@ fieldset { border:0; padding:0; margin-top:14px; } legend { font-size:14px; colo
 textarea { display:block; width:100%; margin-top:4px; padding:10px 12px; font:inherit; font-size:16px; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:10px; resize:vertical; }
 details.cat summary { cursor:pointer; list-style:none; } details.cat summary::-webkit-details-marker { display:none; } details.cat summary > small { display:block; color:var(--brand); font-size:13px; margin-top:6px; }
 .add-cat { color:var(--brand); }
+.gate { max-width:400px; margin:0 auto; padding:32px 16px; } .gate .primary { width:100%; min-height:50px; margin-top:18px; } .gate .text { display:block; margin:10px auto 0; }
+.gate .field input { background:var(--card); } .gate strong { color:var(--ink); overflow-wrap:anywhere; } button:disabled { opacity:.55; cursor:default; }
+#sync { font-size:12px; color:var(--soft); margin-right:auto; } h1:has(+ #sync) { margin-right:0; } #mv-dialog .actions { flex-wrap:wrap; }

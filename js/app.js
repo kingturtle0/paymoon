@@ -8,7 +8,9 @@ import { isSqlite, openSqlite } from './sqlite.js';
 import { convertMmbak } from './mmbak.js';
 import { convert } from './import.js';
 import { adoptCategories, categoriesOf, editCategory, subsOf } from './categories.js';
-import { emptyState, load, save, parseState, rawBackup } from './store.js';
+import { emptyState, legacy, parseState } from './store.js';
+import { diff, withOrder } from './sync.js';
+import * as cloud from './cloud.js';
 
 const $ = (id) => document.getElementById(id);
 const won = (n) => `${n.toLocaleString('ko-KR')}원`;
@@ -38,10 +40,15 @@ function toast(msg) {
   clearTimeout(toast.t);
   toast.t = setTimeout(() => { $('toast').textContent = ''; }, 3500);
 }
-/** 저장에 성공했을 때만 화면 상태를 바꾼다. */
-function commit(next) {
-  try { save(next); } catch { toast('저장하지 못했어요. 저장 공간을 확인해 주세요.'); return false; }
+let uid = null;
+let inSync = false;   // 서버의 최신 상태를 받았는가
+const online = () => { if (!inSync) toast('서버와 연결된 뒤에 다시 해주세요.'); return inSync; };
+let saving = Promise.resolve();
+/** 화면을 먼저 바꾸고 바뀐 부분만 서버에 보낸다. 서버가 거부하면 지켜보던 쪽(onData)에서 원래대로 돌아온다. */
+function commit(next, prev = state) {
   state = next;
+  saving = cloud.write(uid, prev, next);
+  saving.catch((e) => { console.error(e); toast('서버에 저장하지 못했어요. 방금 적은 내용을 확인해 주세요.'); });
   return true;
 }
 const setKeyFor = (iso) => { key = C.keyOf(state.mode, iso, state.pay); };
@@ -383,13 +390,15 @@ form.addEventListener('submit', (e) => {
   const account = form.account.value;
   const to = form.to.value;
   if (transfer && (!account || !to || account === to)) { $('tx-error').textContent = '보내는 곳과 받는 곳을 서로 다르게 골라 주세요.'; return; }
-  const link = transfer ? null : confirming ? occurrenceId(confirming, confirming.month) : state.txs.find((t) => t.id === editing)?.fixed;
+  const old = state.txs.find((t) => t.id === editing);
+  const link = transfer ? null : confirming ? occurrenceId(confirming, confirming.month) : old?.fixed;
   const tx = {
     id: editing ?? newId(),
     type, amount, date, category: transfer ? '이체' : form.category.value, ...(!transfer && form.sub?.value ? { sub: form.sub.value } : {}), memo: form.memo.value.trim(),
     ...(account ? { account } : {}),
     ...(transfer ? { to } : {}),
     ...(link ? { fixed: link } : {}),
+    at: old ? old.at ?? 0 : Date.now(),
   };
   const txs = editing ? state.txs.map((t) => (t.id === editing ? tx : t)) : [...state.txs, tx];
   if (!commit({ ...state, txs })) return;
@@ -536,8 +545,9 @@ $('file').onchange = async () => {
   if (!f) return;
   try {
     const next = parseState(await f.text());
+    if (!online()) return;
     if (!confirm(`지금 있는 내역 ${state.txs.length}건을 백업 파일의 ${next.txs.length}건으로 바꿀까요?`)) return;
-    if (!commit(next)) return;
+    if (!commit({ ...next, txs: withOrder(next.txs) })) return;
     setKeyFor(today); render(); drawSettings(); toast('복원했어요');
   } catch (e) { $('set-error').textContent = e.message; }
 };
@@ -691,7 +701,7 @@ function preview(read, replace) {
     }
   }
   $('im-body').replaceChildren(...kids);
-  incoming = r.txs.length || r.accounts.length || r.updates?.length ? { ...r, base } : null;
+  incoming = r.txs.length || r.accounts.length || r.updates?.length ? { ...r, base, from: state, again: () => preview(read, replace) } : null;
   $('im-save').hidden = !incoming;
 }
 
@@ -713,14 +723,16 @@ $('table-file').onchange = async () => {
   }
 };
 $('im-save').onclick = () => {
-  if (!incoming) return;
+  if (!incoming || !online()) return;
+  // 확인하는 사이 다른 기기에서 적은 내역을 지우지 않도록 다시 계산한다.
+  if (incoming.from !== state) { incoming.again(); toast('그사이 내역이 바뀌어 다시 계산했어요. 확인하고 저장해 주세요.'); return; }
   const before = state;
   const { txs, accounts, base, updates = [], categories } = incoming;
   const changed = new Map(updates.map((t) => [t.id, t]));
   const all = [...base.txs.map((t) => changed.get(t.id) ?? t), ...txs];
   // 쓰던 데이터를 다시 읽을 수 있는지 저장 전에 검사한다.
   let next;
-  try { next = parseState(JSON.stringify({ ...base, accounts: [...base.accounts, ...accounts], categories: adoptCategories(base.categories, categories, all), txs: all })); } catch (e) { toast(e.message); return; }
+  try { next = parseState(JSON.stringify({ ...base, accounts: [...base.accounts, ...accounts], categories: adoptCategories(base.categories, categories, all), txs: withOrder(all) })); } catch (e) { toast(e.message); return; }
   if (!commit(next)) return;
   incoming = null;
   render();
@@ -728,7 +740,8 @@ $('im-save').onclick = () => {
   $('im-body').replaceChildren(
     el('p', { textContent: `내역 ${n(txs.length)}건을 가져왔어요.${updates.length ? ` ${n(updates.length)}건에 하위 분류를 채웠어요.` : ''} 합계가 원래 가계부와 맞는지 확인해 주세요.` }),
     el('div', { className: 'row' }, el('button', { id: 'im-undo', textContent: '가져오기 취소하고 되돌리기', onclick: () => {
-      if (commit(before)) { render(); $('im-dialog').close(); toast('가져오기 전으로 되돌렸어요'); }
+      if (commit(before, next)) { // 가져온 것만 되돌린다. 그 뒤에 다른 기기에서 적은 내역은 남는다.
+        render(); $('im-dialog').close(); toast('가져오기 전으로 되돌렸어요'); }
     } })));
 };
 
@@ -756,23 +769,142 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden || !state || C.todayIso() === today) return;
   today = C.todayIso(); setKeyFor(today); render();
 });
-// 다른 탭에서 저장하면 따라간다. 오래된 상태로 덮어쓰는 일을 막는다.
-addEventListener('storage', () => { try { state = load(); if (page === 'settings') drawSettings(); render(); } catch { location.reload(); } });
 
-try {
-  state = load();
-  setKeyFor(today);
-  render();
-  navigator.storage?.persist?.();
-} catch (e) {
-  // 읽을 수 없는 데이터를 빈 상태로 덮어쓰지 않고, 원본을 꺼낼 길을 남긴다.
-  $('add').hidden = true;
-  document.querySelector('header .seg').hidden = true;
-  document.querySelector('nav').hidden = true;
-  document.querySelector('main').replaceChildren(
-    el('p', { className: 'empty', textContent: `저장된 내역을 읽지 못했어요. ${e.message}` }),
-    el('div', { className: 'row' },
-      el('button', { textContent: '원본 파일 받기', onclick: () => download(rawBackup() ?? '') }),
-      el('button', { className: 'danger', textContent: '지우고 새로 시작', onclick: () => { if (confirm('저장된 내역을 모두 지울까요?')) { save(emptyState()); location.reload(); } } })));
+// ---- 로그인과 동기화
+let stopWatching = () => {};
+const show = (screen) => {
+  for (const id of ['loading', 'sign', 'verify', 'blocked', 'app']) $(id).hidden = id !== screen;
+  const on = screen === 'app';
+  document.querySelector('nav').hidden = !on;
+  if (!on) { $('add').hidden = true; document.querySelector('header .seg').hidden = true; for (const d of document.querySelectorAll('dialog[open]')) d.close(); }
+};
+function block(title, text) {
+  $('blocked-title').textContent = title;
+  $('blocked-text').textContent = text;
+  show('blocked');
 }
+
+function onData({ state: next, exists, synced, pending }) {
+  $('sync').textContent = pending ? (navigator.onLine ? '저장 중' : '오프라인, 연결되면 저장돼요') : synced ? '' : navigator.onLine ? '연결 중' : '오프라인';
+  // 새 기기에서는 서버 대답을 듣기 전까지 비어 있는 것처럼 보인다. 기기에 사본이 있을 때만 먼저 보여준다.
+  if (!state && !synced && !exists) return;
+  inSync = synced;
+  const first = !state;
+  if (first) { state = next; setKeyFor(today); show('app'); render(); } else if (!diff(state, next).empty) {
+    state = next;
+    render();
+    if (page === 'settings') drawSettings();
+  }
+  if (synced) offerMove(exists);
+}
+
+function onDataError(e) {
+  console.error(e);
+  stopWatching();
+  state = undefined;
+  if (e.code === 'permission-denied') block('아직 쓸 수 없는 계정이에요', `${$('who').textContent} 계정은 관리자가 허용해야 쓸 수 있어요. 허용을 받은 뒤 다시 시도해 주세요.`);
+  else block('내역을 읽지 못했어요', `데이터는 서버에 그대로 있어요. ${e.message}`);
+}
+
+/** 서버로 옮기기 전에 이 기기에만 저장해 둔 내역이 있으면 계정으로 옮긴다. */
+let moveOffered = false;
+let wasEmpty = null;
+function offerMove(exists) {
+  wasEmpty ??= !exists;
+  if (moveOffered || !legacy.text()) return;
+  moveOffered = true;
+  let old;
+  try { old = parseState(legacy.text()); } catch { old = null; }
+  const can = Boolean(old) && wasEmpty;
+  $('mv-text').textContent = can ? `이 기기에 내역 ${n(old.txs.length)}건과 자산 ${n(old.accounts.length)}개가 있어요. 계정으로 옮기면 다른 기기에서도 볼 수 있어요.`
+    : old ? `계정에 이미 내역이 있어서 이 기기에 있던 내역 ${n(old.txs.length)}건은 합치지 않았어요. 필요하면 파일로 받은 뒤 지워 주세요.`
+      : '이 기기에 예전 데이터가 있지만 읽을 수 없어요. 파일로 받은 뒤 지워 주세요.';
+  $('mv-go').hidden = !can;
+  $('mv-file').hidden = $('mv-clear').hidden = can;
+  $('mv-go').onclick = async () => {
+    $('mv-go').disabled = true;
+    $('mv-text').textContent = '옮기고 있어요. 화면을 닫지 마세요.';
+    try {
+      commit({ ...old, txs: withOrder(old.txs) });
+      setKeyFor(today); render();
+      await saving;
+      // 서버에서 직접 세어 본 뒤에만 기기의 원본을 지운다.
+      if (await cloud.countOnServer(uid) < old.txs.length) throw new Error('count');
+      legacy.clear();
+      $('mv-dialog').close();
+      toast(`${n(old.txs.length)}건을 계정으로 옮겼어요`);
+    } catch (e) {
+      console.error(e);
+      $('mv-text').textContent = '끝까지 옮겼는지 확인하지 못했어요. 이 기기의 원본은 지우지 않았어요. 인터넷 연결을 확인하고 앱을 다시 열어 주세요.';
+    }
+  };
+  $('mv-dialog').showModal();
+}
+$('mv-file').onclick = () => download(legacy.text());
+$('mv-clear').onclick = () => { if (confirm('이 기기에 남은 예전 내역을 지울까요? 계정의 내역은 그대로예요.')) { legacy.clear(); $('mv-dialog').close(); } };
+
+let joining = false;
+const sign = $('sign-form');
+function drawSign() {
+  $('sign-title').textContent = joining ? '회원가입' : '로그인';
+  $('sign-go').textContent = joining ? '가입하기' : '로그인';
+  $('sign-switch').textContent = joining ? '이미 계정이 있어요' : '처음이에요, 가입할게요';
+  $('sign-reset').hidden = joining;
+  $('sign-hint').hidden = !joining;
+  sign.password.autocomplete = joining ? 'new-password' : 'current-password';
+  $('sign-error').textContent = '';
+}
+/** 누른 동안 버튼을 잠그고, 실패하면 이유를 보여준다. */
+async function attempt(button, errorBox, work) {
+  button.disabled = true;
+  $(errorBox).textContent = '';
+  try { await work(); } catch (e) { $(errorBox).textContent = cloud.explain(e); } finally { button.disabled = false; }
+}
+sign.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const email = sign.email.value.trim();
+  const password = sign.password.value;
+  if (joining && password.length < 8) { $('sign-error').textContent = '비밀번호는 8자 이상으로 정해 주세요.'; return; }
+  attempt($('sign-go'), 'sign-error', async () => {
+    await (joining ? cloud.signUp : cloud.signIn)(email, password);
+    sign.reset();
+  });
+});
+$('sign-switch').onclick = () => { joining = !joining; drawSign(); };
+$('sign-reset').onclick = () => attempt($('sign-reset'), 'sign-error', async () => {
+  await cloud.resetPassword(sign.email.value.trim());
+  toast('가입한 이메일이라면 비밀번호를 바꾸는 메일을 보냈어요');
+});
+$('verify-check').onclick = () => attempt($('verify-check'), 'verify-error', async () => {
+  if (await cloud.checkVerified()) start(); else $('verify-error').textContent = '아직 인증되지 않았어요. 메일의 링크를 눌러 주세요.';
+});
+$('verify-again').onclick = () => attempt($('verify-again'), 'verify-error', async () => { await cloud.resendVerification(); toast('인증 메일을 다시 보냈어요'); });
+$('blocked-retry').onclick = () => location.reload();
+
+async function signOutHere() {
+  const waiting = $('sync').textContent.startsWith('저장 중') || $('sync').textContent.startsWith('오프라인, ');
+  if (!confirm(waiting ? '아직 서버에 저장되지 않은 내용이 있어요. 지금 로그아웃하면 사라져요. 그래도 할까요?' : '로그아웃할까요? 이 기기에 있는 사본도 지워요. 계정의 내역은 그대로예요.')) return;
+  stopWatching();
+  await cloud.leave();
+  location.reload();
+}
+for (const b of document.querySelectorAll('[data-sign-out]')) b.onclick = signOutHere;
+
+function start() {
+  show('loading');
+  stopWatching();
+  stopWatching = cloud.watchData(uid, onData, onDataError);
+}
+drawSign();
+if (!cloud.configured) block('아직 준비 중이에요', 'Firebase 설정이 없어 로그인할 수 없어요. js/firebase-config.js를 채워 주세요.');
+else cloud.watchUser((user) => {
+  stopWatching();
+  state = undefined;
+  inSync = false;
+  uid = user?.uid ?? null;
+  $('who').textContent = $('verify-who').textContent = user?.email ?? '';
+  if (!user) show('sign');
+  else if (!user.emailVerified) show('verify');
+  else start();
+});
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

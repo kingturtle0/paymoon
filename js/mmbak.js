@@ -88,7 +88,7 @@ export function convertMmbak(db, state) {
     }
     const k = sameTx(tx);
     if (have.get(k)) { have.set(k, have.get(k) - 1); duplicates++; continue; }
-    txs.push(tx);
+    txs.push({ ...tx, at: Math.round((978307200 + t.ZDATE) * 1000) });
   }
   // 이체는 출금과 입금 두 줄이라 한 번만 센다.
   return { txs, updates, categories, accounts, duplicates, skipped, flipped, deleted: rows.filter((t) => t.ZISDEL === 1 && t.ZDO_TYPE !== '4').length, exactBalance: true };

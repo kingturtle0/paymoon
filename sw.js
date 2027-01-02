@@ -1,8 +1,9 @@
 // 온라인이면 최신 파일, 오프라인이면 마지막으로 받은 파일을 쓴다.
 // 브라우저 캐시를 그냥 쓰면 새 화면과 옛 코드가 섞여 버튼이 반응하지 않는다. 그래서 늘 서버에 바뀌었는지 묻는다.
-const CACHE = 'paymoon-8';
+const CACHE = 'paymoon-9';
 const FILES = ['./', 'style.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
-  'js/accounts.js', 'js/app.js', 'js/categories.js', 'js/cycle.js', 'js/fixed.js', 'js/holidays.js', 'js/stats.js', 'js/import.js', 'js/mmbak.js', 'js/sqlite.js', 'js/store.js', 'js/xlsx.js'];
+  'js/accounts.js', 'js/app.js', 'js/cloud.js', 'js/firebase-config.js', 'js/sync.js',
+  'js/vendor/firebase-app.js', 'js/vendor/firebase-auth.js', 'js/vendor/firebase-firestore.js', 'js/categories.js', 'js/cycle.js', 'js/fixed.js', 'js/holidays.js', 'js/stats.js', 'js/import.js', 'js/mmbak.js', 'js/sqlite.js', 'js/store.js', 'js/xlsx.js'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys()
   // 같은 주소를 쓰는 다른 앱의 캐시는 건드리지 않는다.

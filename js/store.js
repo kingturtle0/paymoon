@@ -1,9 +1,8 @@
-// 저장 형식과 검증. 데이터는 이 기기의 localStorage에만 있다.
+// 상태의 모양과 검증. 저장은 cloud.js가 한다.
 import { KINDS } from './accounts.js';
 import { categoriesFrom, defaultCategories, mergeCategories, parseCategories } from './categories.js';
 import { DEFAULT_PAY, isValidDate, payError } from './cycle.js';
 
-const KEY = 'paymoon.v1';
 export const emptyState = () => ({ version: 4, mode: 'pay', pay: structuredClone(DEFAULT_PAY), fixed: [], budgets: {}, categories: defaultCategories(), accounts: [], txs: [] });
 
 const isDay = (n) => Number.isInteger(n) && n >= 1 && n <= 31;
@@ -14,6 +13,10 @@ const isAmount = (n) => Number.isSafeInteger(n) && n > 0;
 export function parseState(text) {
   let raw;
   try { raw = JSON.parse(text); } catch { throw new Error('JSON 파일이 아니에요.'); }
+  return parseObject(raw);
+}
+
+export function parseObject(raw) {
   if (![1, 2, 3, 4].includes(raw?.version) || !Array.isArray(raw.txs)) throw new Error('월급달 백업 파일이 아니에요.');
   // 1판은 월급날 규칙이 하나뿐이었다.
   const p = raw.version === 1 ? { rules: [{ from: '', day: raw.pay?.day, shift: raw.pay?.shift }], overrides: raw.pay?.overrides } : raw.pay;
@@ -58,16 +61,15 @@ export function parseState(text) {
     if (!ok) throw new Error(`${i + 1}번째 내역이 올바르지 않아요.`);
     ids.add(t.id);
     return { id: t.id, type: t.type, amount: t.amount, date: t.date, category: t.category, ...(typeof t.sub === 'string' && t.sub ? { sub: t.sub } : {}), memo: String(t.memo ?? ''),
-      ...(t.account !== undefined ? { account: t.account } : {}), ...(t.type === 'transfer' ? { to: t.to } : {}), ...(typeof t.fixed === 'string' ? { fixed: t.fixed } : {}) };
+      ...(t.account !== undefined ? { account: t.account } : {}), ...(t.type === 'transfer' ? { to: t.to } : {}), ...(typeof t.fixed === 'string' ? { fixed: t.fixed } : {}), ...(Number.isSafeInteger(t.at) ? { at: t.at } : {}) };
   });
   // 3판까지는 분류 목록을 저장하지 않았다.
   const categories = raw.categories ? parseCategories(raw.categories) : mergeCategories(defaultCategories(), categoriesFrom(txs));
   return { version: 4, mode: raw.mode === 'cal' ? 'cal' : 'pay', pay, fixed, budgets, categories, accounts, txs };
 }
 
-export function load(storage = localStorage) {
-  const text = storage.getItem(KEY);
-  return text ? parseState(text) : emptyState();
-}
-export const save = (state, storage = localStorage) => storage.setItem(KEY, JSON.stringify(state));
-export const rawBackup = (storage = localStorage) => storage.getItem(KEY);
+/** 서버로 옮기기 전 판이 이 기기에 남긴 데이터. 옮길 때 한 번 읽고 지운다. */
+export const legacy = {
+  text: () => localStorage.getItem('paymoon.v1'),
+  clear: () => localStorage.removeItem('paymoon.v1'),
+};

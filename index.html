@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com; object-src 'none'; base-uri 'none'">
 <title>월급달</title>
 <meta name="description" content="월급날부터 다음 월급날까지를 한 달로 보는 가계부">
 <meta name="theme-color" content="#f1f4f6" media="(prefers-color-scheme: light)">
@@ -18,12 +18,41 @@
 <body>
 <header>
   <h1>월급달</h1>
+  <span id="sync" role="status"></span>
   <div class="seg" role="group" aria-label="기간 기준">
     <button data-mode="pay">월급 기준</button><button data-mode="cal">달력 기준</button>
   </div>
 </header>
 
-<main>
+<section id="loading" class="gate"><p class="empty">불러오고 있어요.</p></section>
+<section id="sign" class="gate" hidden>
+  <form id="sign-form" novalidate>
+    <h2 id="sign-title"></h2>
+    <label class="field">이메일<input name="email" type="email" autocomplete="username" autocapitalize="none" required></label>
+    <label class="field">비밀번호<input name="password" type="password" required></label>
+    <p class="hint" id="sign-hint">8자 이상으로 정해 주세요. 가입하면 확인 메일을 보내요.</p>
+    <p class="error" id="sign-error" role="alert"></p>
+    <button id="sign-go" class="primary"></button>
+    <button type="button" id="sign-switch" class="text"></button>
+    <button type="button" id="sign-reset" class="text">비밀번호를 잊었어요</button>
+  </form>
+</section>
+<section id="verify" class="gate" hidden>
+  <h2>메일을 확인해 주세요</h2>
+  <p class="hint"><strong id="verify-who"></strong> 주소로 인증 메일을 보냈어요. 메일의 링크를 누른 뒤 아래 버튼을 눌러 주세요. 안 보이면 스팸함도 확인해 주세요.</p>
+  <p class="error" id="verify-error" role="alert"></p>
+  <button id="verify-check" class="primary">인증했어요</button>
+  <button id="verify-again" class="text">메일 다시 받기</button>
+  <button class="text" data-sign-out>다른 계정으로 로그인</button>
+</section>
+<section id="blocked" class="gate" hidden>
+  <h2 id="blocked-title"></h2>
+  <p class="hint" id="blocked-text"></p>
+  <button id="blocked-retry" class="primary">다시 시도</button>
+  <button class="text" data-sign-out>로그아웃</button>
+</section>
+
+<main id="app" hidden>
   <section id="period" class="period" aria-label="기간">
     <button id="prev" class="nav" aria-label="이전 기간">‹</button>
     <div><h2 id="p-title"></h2><p id="p-range"></p></div>
@@ -73,8 +102,11 @@
     <p class="hint">편한가계부 백업(mmbak)이나 엑셀(xlsx), CSV 파일을 고르세요. 아이폰용 편한가계부라면 mmbak이 가장 정확해요. 파일은 이 기기 안에서만 읽어요. 저장하기 전에 결과를 먼저 보여드려요.</p>
     <div class="row"><button id="import-other" class="primary">가져올 파일 고르기</button><input type="file" id="table-file" hidden></div>
     <h3>백업</h3>
-    <p class="hint">내역은 이 기기에만 저장돼요. 브라우저 데이터를 지우면 함께 사라지니 가끔 파일로 받아 두세요.</p>
+    <p class="hint">내역은 계정에 저장돼요. 따로 보관하고 싶을 때 파일로 받으세요. 복원하면 계정의 내역이 파일 내용으로 바뀌어요.</p>
     <div class="row"><button id="export">백업 파일 받기</button><button id="import">백업에서 복원</button><input type="file" id="file" accept=".json,application/json" hidden></div>
+    <h3>계정</h3>
+    <p class="hint" id="who"></p>
+    <div class="row"><button data-sign-out>로그아웃</button></div>
 </section>
 </main>
 
@@ -138,6 +170,13 @@
     <div class="row"><button type="button" id="ct-up">한 칸 위로</button></div>
     <div class="actions"><button type="button" id="ct-delete" class="danger">삭제</button><button type="button" data-close>닫기</button><button class="primary">저장</button></div>
   </form>
+</dialog>
+<dialog id="mv-dialog" aria-labelledby="mv-title">
+  <div class="sheet">
+    <h2 id="mv-title">이 기기에 있던 내역</h2>
+    <p class="hint" id="mv-text" role="status"></p>
+    <div class="actions"><button type="button" id="mv-clear" class="danger">기기에서 지우기</button><button type="button" id="mv-file">파일로 받기</button><button type="button" data-close>나중에</button><button type="button" id="mv-go" class="primary">계정으로 옮기기</button></div>
+  </div>
 </dialog>
 <dialog id="bg-dialog" aria-labelledby="bg-title">
   <form id="bg-form" novalidate>

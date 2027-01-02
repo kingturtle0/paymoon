@@ -5,7 +5,7 @@ import { payCycle, DEFAULT_PAY } from '../js/cycle.js';
 import { summarize, allowance, previousExpense, budgetStatus, weeksOf } from '../js/stats.js';
 import { accountSummary } from '../js/accounts.js';
 import { pendingFixed } from '../js/fixed.js';
-import { parseState, emptyState, load, save } from '../js/store.js';
+import { parseState, emptyState } from '../js/store.js';
 
 const tx = (id, date, amount, type = 'expense', category = '식비') => ({ id, date, amount, type, category, memo: '' });
 const dec = payCycle('2026-12', DEFAULT_PAY);
@@ -30,12 +30,6 @@ test('진행 중인 주기는 지난 주기의 같은 일수와 비교', () => {
   assert.equal(nov.start, '2026-11-25');
   assert.equal(previousExpense(txs, dec, nov, '2026-12-30'), 300);
   assert.equal(previousExpense(txs, dec, nov, '2027-02-01'), 700);
-});
-test('저장 후 불러오면 같다', () => {
-  const m = new Map(); const st = { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) };
-  assert.deepEqual(load(st), emptyState());
-  const s = emptyState(); s.txs.push(tx('a', '2026-12-24', 1)); save(s, st);
-  assert.deepEqual(load(st), s);
 });
 test('망가진 백업은 거부', () => {
   assert.throws(() => parseState('x'), /JSON/);
