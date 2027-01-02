@@ -2,7 +2,7 @@
 //   ZDO_TYPE  0 수입, 1 지출, 3 이체 출금, 4 이체 입금(3과 짝), 7 잔액 늘림, 8 잔액 줄임
 //   ZISDEL    내역: 1이면 지움. 자산: 0은 사용 중, 1은 지움, 3은 목록에서만 숨김(총자산에는 들어감)
 import { addDays, isValidDate } from './cycle.js';
-import { guessKind, sameTx } from './import.js';
+import { guessKind, memoWithSub, sameTx } from './import.js';
 
 const KIND = { 현금: '현금', 은행: '은행', 카드: '카드', 체크카드: '카드', 선불식카드: '선불카드', 저축: '저축', 투자: '투자', 대출: '기타', 보험: '기타', '마이너스 통장': '기타', 기타: '기타' };
 
@@ -22,6 +22,14 @@ export function convertMmbak(db, state) {
   const cats = new Map(db.rows('ZCATEGORY').map((c) => [c.ZUID, c]));
   const rows = db.rows('ZINOUTCOME').sort((a, b) => a.ZDATE - b.ZDATE || a.Z_PK - b.Z_PK);
   const live = rows.filter((t) => t.ZISDEL !== 1);
+
+  // 쓰는 분류만 원래 순서대로 가져온다.
+  const order = [...cats.values()].filter((c) => c.ZISDEL !== 1).sort((a, b) => a.ZORDER - b.ZORDER);
+  const names = (rows) => [...new Set(rows.map((c) => String(c.ZNAME ?? '').trim()).filter(Boolean))];
+  const listOf = (type) => names(order.filter((c) => c.ZDOTYPE === type && c.ZSTATUS !== 2)).map((name) => ({
+    name, subs: names(order.filter((c) => c.ZDOTYPE === type && c.ZSTATUS === 2 && String(cats.get(c.ZPUID)?.ZNAME ?? '').trim() === name)),
+  }));
+  const categories = { income: listOf(0), expense: listOf(1) };
 
   const used = new Set(live.flatMap((t) => [t.ZASSETUID, t.ZTOASSETUID]));
   const opening = new Map();
@@ -43,10 +51,11 @@ export function convertMmbak(db, state) {
 
   const skipped = [];
   const txs = [];
+  const updates = [];
   let duplicates = 0;
   let flipped = 0;
   // 백업의 고유 번호를 그대로 쓰므로, 가져온 뒤 고친 내역도 다시 가져올 때 겹치지 않는다.
-  const ids = new Set(state.txs.map((t) => t.id));
+  const known = new Map(state.txs.map((t) => [t.id, t]));
   const source = new Set(rows.map((t) => t.ZUID));
   const have = new Map();
   for (const t of state.txs) if (!source.has(t.id)) have.set(sameTx(t), (have.get(sameTx(t)) ?? 0) + 1);
@@ -66,14 +75,21 @@ export function convertMmbak(db, state) {
     if (type === 'transfer' && (!account || !to || account === to)) { skip('이체한 두 자산을 알 수 없음'); continue; }
     const cat = cats.get(t.ZCATEGORYUID);
     const parent = cat?.ZSTATUS === 2 ? cats.get(cat.ZPUID) : null;
-    const memo = [parent ? cat.ZNAME : '', t.ZCONTENT, t.ZMEMO].map((x) => String(x ?? '').trim()).filter((x, i, a) => x && a.indexOf(x) === i).join(', ');
-    const tx = { id: t.ZUID, type, amount: Math.abs(amount), date, category: type === 'transfer' ? '이체' : (parent ?? cat)?.ZNAME || '기타', memo, ...(account ? { account } : {}) };
+    const sub = parent ? String(cat.ZNAME ?? '').trim() : '';
+    const memo = [t.ZCONTENT, t.ZMEMO].map((x) => String(x ?? '').trim()).filter((x, i, a) => x && x !== sub && a.indexOf(x) === i).join(', ');
+    const tx = { id: t.ZUID, type, amount: Math.abs(amount), date, category: type === 'transfer' ? '이체' : String((parent ?? cat)?.ZNAME ?? '').trim() || '기타', ...(sub && type !== 'transfer' ? { sub } : {}), memo, ...(account ? { account } : {}) };
     if (type === 'transfer') { tx.to = to; if (amount < 0) [tx.account, tx.to] = [to, account]; } else if (amount < 0) { tx.type = type === 'income' ? 'expense' : 'income'; flipped++; }
-    if (ids.has(tx.id)) { duplicates++; continue; }
+    const old = known.get(tx.id);
+    if (old) {
+      duplicates++;
+      // 하위 분류가 메모에 붙어 있던 때 가져온 내역이면 제자리로 옮긴다. 사용자가 고친 내역은 건드리지 않는다.
+      if (tx.sub && !old.sub && old.category === tx.category && old.memo === memoWithSub(tx)) updates.push({ ...old, sub: tx.sub, memo: tx.memo });
+      continue;
+    }
     const k = sameTx(tx);
     if (have.get(k)) { have.set(k, have.get(k) - 1); duplicates++; continue; }
     txs.push(tx);
   }
   // 이체는 출금과 입금 두 줄이라 한 번만 센다.
-  return { txs, accounts, duplicates, skipped, flipped, deleted: rows.filter((t) => t.ZISDEL === 1 && t.ZDO_TYPE !== '4').length, exactBalance: true };
+  return { txs, updates, categories, accounts, duplicates, skipped, flipped, deleted: rows.filter((t) => t.ZISDEL === 1 && t.ZDO_TYPE !== '4').length, exactBalance: true };
 }

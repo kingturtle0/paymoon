@@ -7,7 +7,8 @@ import { readTable } from './xlsx.js';
 import { isSqlite, openSqlite } from './sqlite.js';
 import { convertMmbak } from './mmbak.js';
 import { convert } from './import.js';
-import { categoriesOf, emptyState, load, save, parseState, rawBackup } from './store.js';
+import { adoptCategories, categoriesOf, editCategory, subsOf } from './categories.js';
+import { emptyState, load, save, parseState, rawBackup } from './store.js';
 
 const $ = (id) => document.getElementById(id);
 const won = (n) => `${n.toLocaleString('ko-KR')}원`;
@@ -127,7 +128,7 @@ function txRow(t) {
   const transfer = t.type === 'transfer';
   const sub = [transfer ? `${nameOf(t.account)} → ${nameOf(t.to)}` : nameOf(t.account), t.memo].filter(Boolean).join(', ');
   return el('button', { className: 'tx', onclick: () => openTx(t) },
-    el('span', { className: 'what' }, t.category, ...(sub ? [el('small', { textContent: sub })] : [])),
+    el('span', { className: 'what' }, t.sub ? `${t.category} / ${t.sub}` : t.category, ...(sub ? [el('small', { textContent: sub })] : [])),
     el('span', { className: `num ${t.type}`, textContent: `${transfer ? '' : t.type === 'income' ? '+' : '−'}${won(t.amount)}` }));
 }
 
@@ -255,6 +256,16 @@ function budgetView(sum, plans) {
   ];
 }
 
+/** 하위 분류가 있으면 눌러서 펼칠 수 있다. */
+function statRow(c) {
+  const head = [el('div', { className: 'top' },
+    el('span', {}, c.name, el('small', { textContent: `${Math.round(c.share * 100)}%` })),
+    el('span', { className: 'num', textContent: won(c.amount) })), bar(c.share)];
+  if (!c.subs.some((x) => x.name)) return el('div', { className: 'cat' }, ...head);
+  return el('details', { className: 'cat' }, el('summary', {}, ...head, el('small', { textContent: `하위 분류 ${c.subs.filter((x) => x.name).length}개 보기` })),
+    el('ul', { className: 'facts' }, ...c.subs.map((x) => el('li', {}, el('span', { textContent: x.name || '하위 분류 없음' }), el('span', { className: 'num', textContent: won(x.amount) })))));
+}
+
 function statsView(range, sum, plans) {
   const budget = budgetView(sum, plans);
   if (!sum.income && !sum.expense) return [...budget, el('p', { className: 'empty', textContent: '내역을 추가하면 분류별로 모아 보여드려요.' })];
@@ -272,11 +283,7 @@ function statsView(range, sum, plans) {
   for (const [type, name] of [['expense', '지출'], ['income', '수입']]) {
     const cats = sum.categories[type];
     if (!cats.length) continue;
-    out.push(el('h3', { textContent: `${name} 분류` }), el('div', { className: 'group' }, ...cats.map((c) => el('div', { className: 'cat' },
-      el('div', { className: 'top' },
-        el('span', {}, c.name, el('small', { textContent: `${Math.round(c.share * 100)}%` })),
-        el('span', { className: 'num', textContent: won(c.amount) })),
-      bar(c.share)))));
+    out.push(el('h3', { textContent: `${name} 분류` }), el('div', { className: 'group' }, ...cats.map(statRow)));
   }
   return out;
 }
@@ -285,12 +292,22 @@ function statsView(range, sum, plans) {
 const form = $('tx-form');
 const digits = (s) => s.replace(/\D/g, '').slice(0, 12);
 
-function drawCats(selected) {
+const chip = (name, value, text, checked) => el('label', {}, el('input', { type: 'radio', name, value, checked }), el('span', { textContent: text }));
+function drawCats(selected, sub) {
   if (form.type.value === 'transfer') return;
   const list = categoriesOf(form.type.value, state);
   if (selected && !list.includes(selected)) list.push(selected);
-  $('cats').replaceChildren(...list.map((c, i) => el('label', {},
-    el('input', { type: 'radio', name: 'category', value: c, checked: selected ? c === selected : i === 0 }), el('span', { textContent: c }))));
+  $('cats').replaceChildren(...list.map((c, i) => chip('category', c, c, selected ? c === selected : i === 0)));
+  drawSubs(sub);
+}
+/** 고른 대분류의 하위 분류만 보여준다. 고르지 않아도 저장할 수 있다. */
+function drawSubs(selected) {
+  const main = form.category?.value ?? '';
+  const list = [...subsOf(form.type.value, main, state)];
+  if (selected && !list.includes(selected)) list.push(selected);
+  $('sub-set').hidden = !list.length;
+  $('sub-label').textContent = `${main} 하위 분류`;
+  $('subs').replaceChildren(...(list.length ? [chip('sub', '', '선택 안 함', !selected), ...list.map((c) => chip('sub', c, c, c === selected))] : []));
 }
 /** 종류에 맞는 자산 칸을 그린다. 새 내역은 같은 종류에서 마지막에 쓴 자산을 먼저 고른다. */
 function drawAccounts(t) {
@@ -310,6 +327,7 @@ function drawAccounts(t) {
   $('f-account').hidden = !usable.length;
   $('f-to').hidden = !transfer || !usable.length;
   $('cat-set').hidden = transfer;
+  if (transfer) $('sub-set').hidden = true;
   $('tx-move').hidden = !transfer;
   $('tx-error').textContent = transfer && usable.length < 2 ? '이체하려면 자산 메뉴에서 자산을 두 개 이상 등록해 주세요.' : '';
 }
@@ -329,7 +347,7 @@ function openTx(t = null, plan = null, type = 'expense') {
   form.amount.value = t ? t.amount.toLocaleString('ko-KR') : '';
   form.date.value = t?.date ?? (view === 'calendar' ? pickedIn(range) : today >= range.start && today <= range.end ? today : range.start);
   form.memo.value = t?.memo ?? '';
-  drawCats(t?.category);
+  drawCats(t?.category, t?.sub);
   drawAccounts(plan ? null : t);
   drawCycleHint();
   $('tx-more').hidden = Boolean(t);
@@ -339,6 +357,7 @@ function openTx(t = null, plan = null, type = 'expense') {
 }
 form.addEventListener('change', (e) => {
   if (e.target.name === 'type') { drawCats(); drawAccounts(); }
+  if (e.target.name === 'category') drawSubs();
   if (e.target.name === 'date') drawCycleHint();
   if (['account', 'to'].includes(e.target.name)) $('tx-error').textContent = '';
 });
@@ -367,7 +386,7 @@ form.addEventListener('submit', (e) => {
   const link = transfer ? null : confirming ? occurrenceId(confirming, confirming.month) : state.txs.find((t) => t.id === editing)?.fixed;
   const tx = {
     id: editing ?? newId(),
-    type, amount, date, category: transfer ? '이체' : form.category.value, memo: form.memo.value.trim(),
+    type, amount, date, category: transfer ? '이체' : form.category.value, ...(!transfer && form.sub?.value ? { sub: form.sub.value } : {}), memo: form.memo.value.trim(),
     ...(account ? { account } : {}),
     ...(transfer ? { to } : {}),
     ...(link ? { fixed: link } : {}),
@@ -422,6 +441,11 @@ function drawSettings() {
     ...(i > 0 && i === rules.length - 1 ? [el('button', { textContent: '되돌리기', onclick: () => {
       if (confirm(`${ym(r.from)}부터 바꾼 월급날을 되돌릴까요? 그 뒤에 직접 고친 입금일도 지워져요.`)) applyPay(C.withoutLastRule(state.pay));
     } })] : []))));
+  $('cat-list').replaceChildren(...[['expense', '지출'], ['income', '수입']].map(([type, label]) => el('details', { className: 'week group plain', open: openTypes.has(type), ontoggle: (e) => openTypes[e.target.open ? 'add' : 'delete'](type) },
+    el('summary', {}, el('span', { textContent: `${label} 분류 ${state.categories[type].length}개` })),
+    ...state.categories[type].map((c) => el('button', { className: 'tx', onclick: () => openCategory(type, c) },
+      el('span', { className: 'what' }, c.name, ...(c.subs.length ? [el('small', { textContent: c.subs.join(', ') })] : [])))),
+    el('button', { className: 'tx add-cat', textContent: `${label} 분류 추가`, onclick: () => openCategory(type) }))));
   $('fixed-list').replaceChildren(...state.fixed.map((f) => el('button', { className: 'tx', onclick: () => openFixed(f) },
     el('span', { className: 'what' }, f.name, el('small', { textContent: `매달 ${f.day}일, ${f.category}` })), el('span', { className: 'num', textContent: won(f.amount) }))));
   $('paydays').replaceChildren(...[-1, 0, 1, 2, 3, 4].map((n) => {
@@ -472,6 +496,7 @@ function openFixed(f = null) {
   fx.amount.value = f ? f.amount.toLocaleString('ko-KR') : '';
   fx.day.value = f?.day ?? 1;
   fx.category.value = f?.category ?? '주거';
+  if (fx.category.selectedIndex < 0) fx.category.selectedIndex = 0;
   $('fx-error').textContent = '';
   $('fx-delete').hidden = !f;
   $('fx-dialog').showModal();
@@ -515,6 +540,50 @@ $('file').onchange = async () => {
     if (!commit(next)) return;
     setKeyFor(today); render(); drawSettings(); toast('복원했어요');
   } catch (e) { $('set-error').textContent = e.message; }
+};
+
+// ---- 분류 편집
+const ct = $('ct-form');
+const openTypes = new Set();
+let editingCategory = null;
+function openCategory(type, c = null) {
+  editingCategory = { type, old: c?.name ?? null };
+  $('ct-title').textContent = `${type === 'expense' ? '지출' : '수입'} 분류 ${c ? '수정' : '추가'}`;
+  ct.elements.name.value = c?.name ?? '';
+  ct.subs.value = c?.subs.join('\n') ?? '';
+  $('ct-error').textContent = '';
+  $('ct-delete').hidden = !c;
+  $('ct-up').hidden = !c || state.categories[type][0].name === c.name;
+  $('ct-dialog').showModal();
+}
+function commitCategories(next, msg) {
+  if (!commit(next)) return false;
+  drawSettings();
+  render();
+  toast(msg);
+  return true;
+}
+ct.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const { type, old } = editingCategory;
+  const name = ct.elements.name.value.trim();
+  const subs = [...new Set(ct.subs.value.split('\n').map((x) => x.trim()).filter(Boolean))];
+  if (!name || name === '__proto__') { $('ct-error').textContent = '이름을 입력해 주세요.'; return; }
+  if (name !== old && categoriesOf(type, state).includes(name)) { $('ct-error').textContent = '이미 있는 분류예요.'; return; }
+  if (name !== old && name in state.budgets && type === 'expense') { $('ct-error').textContent = '같은 이름으로 정해 둔 예산이 있어요. 예산을 먼저 지워 주세요.'; return; }
+  if (commitCategories(editCategory(state, type, old, { name, subs }), '분류를 저장했어요')) $('ct-dialog').close();
+});
+$('ct-delete').onclick = () => {
+  const { type, old } = editingCategory;
+  if (!confirm(`${old} 분류를 목록에서 지울까요? 이미 적은 내역은 그대로 남아요.`)) return;
+  if (commitCategories({ ...state, categories: { ...state.categories, [type]: state.categories[type].filter((c) => c.name !== old) } }, '분류를 지웠어요')) $('ct-dialog').close();
+};
+$('ct-up').onclick = () => {
+  const { type, old } = editingCategory;
+  const list = [...state.categories[type]];
+  const i = list.findIndex((c) => c.name === old);
+  [list[i - 1], list[i]] = [list[i], list[i - 1]];
+  if (commitCategories({ ...state, categories: { ...state.categories, [type]: list } }, '한 칸 위로 옮겼어요')) $('ct-up').hidden = i - 1 === 0;
 };
 
 // ---- 자산 등록·수정
@@ -599,6 +668,7 @@ function preview(read, replace) {
     el('ul', { className: 'facts' }, ...['income', 'expense', 'transfer'].map((t, i) => imLine(`${['수입', '지출', '이체'][i]} ${count(t)}건`, won(total(t)))),
       ...(r.duplicates ? [imLine('이미 있어서 뺀 내역', `${n(r.duplicates)}건`)] : []),
       ...(r.deleted ? [imLine('원래 앱에서 지워서 뺀 내역', `${n(r.deleted)}건`)] : []),
+      ...(r.updates?.length ? [imLine('하위 분류를 채울 내역', `${n(r.updates.length)}건`)] : []),
       ...(r.flipped ? [imLine('음수 금액이라 수입·지출을 바꾼 내역', `${n(r.flipped)}건`)] : [])),
   ];
   if (state.txs.length || state.accounts.length) {
@@ -621,7 +691,7 @@ function preview(read, replace) {
     }
   }
   $('im-body').replaceChildren(...kids);
-  incoming = r.txs.length || r.accounts.length ? { ...r, base } : null;
+  incoming = r.txs.length || r.accounts.length || r.updates?.length ? { ...r, base } : null;
   $('im-save').hidden = !incoming;
 }
 
@@ -645,16 +715,18 @@ $('table-file').onchange = async () => {
 $('im-save').onclick = () => {
   if (!incoming) return;
   const before = state;
-  const { txs, accounts, base } = incoming;
+  const { txs, accounts, base, updates = [], categories } = incoming;
+  const changed = new Map(updates.map((t) => [t.id, t]));
+  const all = [...base.txs.map((t) => changed.get(t.id) ?? t), ...txs];
   // 쓰던 데이터를 다시 읽을 수 있는지 저장 전에 검사한다.
   let next;
-  try { next = parseState(JSON.stringify({ ...base, accounts: [...base.accounts, ...accounts], txs: [...base.txs, ...txs] })); } catch (e) { toast(e.message); return; }
+  try { next = parseState(JSON.stringify({ ...base, accounts: [...base.accounts, ...accounts], categories: adoptCategories(base.categories, categories, all), txs: all })); } catch (e) { toast(e.message); return; }
   if (!commit(next)) return;
   incoming = null;
   render();
   $('im-save').hidden = true;
   $('im-body').replaceChildren(
-    el('p', { textContent: `내역 ${n(txs.length)}건을 가져왔어요. 합계가 원래 가계부와 맞는지 확인해 주세요.` }),
+    el('p', { textContent: `내역 ${n(txs.length)}건을 가져왔어요.${updates.length ? ` ${n(updates.length)}건에 하위 분류를 채웠어요.` : ''} 합계가 원래 가계부와 맞는지 확인해 주세요.` }),
     el('div', { className: 'row' }, el('button', { id: 'im-undo', textContent: '가져오기 취소하고 되돌리기', onclick: () => {
       if (commit(before)) { render(); $('im-dialog').close(); toast('가져오기 전으로 되돌렸어요'); }
     } })));

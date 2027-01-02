@@ -16,7 +16,7 @@ test('수입, 지출, 이체를 옮기고 이체는 합계에 넣지 않는다',
   const r = run([H, row('2026-12-26 10:00:00', '저축통장', '증권계좌', 500000, '이체출금'), row('2026-12-25', '신한카드', '식비', '12,000', '지출', '점심', '외식'), row('2026-12-24', '월급통장', '월급', 3000000, '수입')]);
   assert.deepEqual(r.skipped, []);
   assert.deepEqual(r.accounts.map((a) => [a.name, a.kind]), [['저축통장', '저축'], ['증권계좌', '투자'], ['신한카드', '카드'], ['월급통장', '은행']]);
-  assert.equal(r.txs[1].memo, '외식, 점심');
+  assert.deepEqual([r.txs[1].category, r.txs[1].sub, r.txs[1].memo], ['식비', '외식', '점심']);
   const s = { ...emptyState(), accounts: r.accounts, txs: r.txs };
   assert.deepEqual(parseState(JSON.stringify(s)), s);
   const sum = summarize(r.txs, { start: '2026-12-01', end: '2026-12-31' });

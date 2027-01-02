@@ -5,14 +5,19 @@ export const inPeriod = (txs, { start, end }) => txs.filter((t) => t.date >= sta
 export function summarize(txs, range) {
   const sum = { income: 0, expense: 0, categories: { income: [], expense: [] } };
   const by = { income: new Map(), expense: new Map() };
+  const subs = { income: new Map(), expense: new Map() };
   for (const t of inPeriod(txs, range)) {
     if (t.type === 'transfer') continue; // 내 자산끼리 옮긴 돈은 수입도 지출도 아니다
     sum[t.type] += t.amount;
     by[t.type].set(t.category, (by[t.type].get(t.category) ?? 0) + t.amount);
+    if (!subs[t.type].has(t.category)) subs[t.type].set(t.category, new Map());
+    const inner = subs[t.type].get(t.category);
+    inner.set(t.sub ?? '', (inner.get(t.sub ?? '') ?? 0) + t.amount);
   }
   for (const type of ['income', 'expense']) {
     sum.categories[type] = [...by[type]]
-      .map(([name, amount]) => ({ name, amount, share: amount / sum[type] }))
+      .map(([name, amount]) => ({ name, amount, share: amount / sum[type],
+        subs: [...subs[type].get(name)].map(([sub, n]) => ({ name: sub, amount: n })).sort((a, b) => b.amount - a.amount) }))
       .sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name, 'ko'));
   }
   sum.balance = sum.income - sum.expense;

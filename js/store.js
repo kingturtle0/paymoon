@@ -1,15 +1,10 @@
 // 저장 형식과 검증. 데이터는 이 기기의 localStorage에만 있다.
 import { KINDS } from './accounts.js';
+import { categoriesFrom, defaultCategories, mergeCategories, parseCategories } from './categories.js';
 import { DEFAULT_PAY, isValidDate, payError } from './cycle.js';
 
 const KEY = 'paymoon.v1';
-export const CATEGORIES = {
-  expense: ['식비', '카페', '교통', '생활', '주거', '통신', '쇼핑', '건강', '문화', '교육', '경조사', '기타'],
-  income: ['월급', '부수입', '상여', '용돈', '이자', '기타'],
-};
-/** 기본 분류에 지금까지 쓴 분류를 더한다. 가져온 분류도 새 내역에서 고를 수 있다. */
-export const categoriesOf = (type, state) => [...new Set([...CATEGORIES[type], ...state.txs.filter((t) => t.type === type).map((t) => t.category)])];
-export const emptyState = () => ({ version: 3, mode: 'pay', pay: structuredClone(DEFAULT_PAY), fixed: [], budgets: {}, accounts: [], txs: [] });
+export const emptyState = () => ({ version: 4, mode: 'pay', pay: structuredClone(DEFAULT_PAY), fixed: [], budgets: {}, categories: defaultCategories(), accounts: [], txs: [] });
 
 const isDay = (n) => Number.isInteger(n) && n >= 1 && n <= 31;
 const isMonth = (s) => typeof s === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
@@ -19,7 +14,7 @@ const isAmount = (n) => Number.isSafeInteger(n) && n > 0;
 export function parseState(text) {
   let raw;
   try { raw = JSON.parse(text); } catch { throw new Error('JSON 파일이 아니에요.'); }
-  if (![1, 2, 3].includes(raw?.version) || !Array.isArray(raw.txs)) throw new Error('월급달 백업 파일이 아니에요.');
+  if (![1, 2, 3, 4].includes(raw?.version) || !Array.isArray(raw.txs)) throw new Error('월급달 백업 파일이 아니에요.');
   // 1판은 월급날 규칙이 하나뿐이었다.
   const p = raw.version === 1 ? { rules: [{ from: '', day: raw.pay?.day, shift: raw.pay?.shift }], overrides: raw.pay?.overrides } : raw.pay;
   const rules = Array.isArray(p?.rules) ? p.rules.map((r) => ({ from: r?.from, day: r?.day, shift: r?.shift })) : [];
@@ -62,10 +57,12 @@ export function parseState(text) {
         : t.account === undefined || accountIds.has(t.account));
     if (!ok) throw new Error(`${i + 1}번째 내역이 올바르지 않아요.`);
     ids.add(t.id);
-    return { id: t.id, type: t.type, amount: t.amount, date: t.date, category: t.category, memo: String(t.memo ?? ''),
+    return { id: t.id, type: t.type, amount: t.amount, date: t.date, category: t.category, ...(typeof t.sub === 'string' && t.sub ? { sub: t.sub } : {}), memo: String(t.memo ?? ''),
       ...(t.account !== undefined ? { account: t.account } : {}), ...(t.type === 'transfer' ? { to: t.to } : {}), ...(typeof t.fixed === 'string' ? { fixed: t.fixed } : {}) };
   });
-  return { version: 3, mode: raw.mode === 'cal' ? 'cal' : 'pay', pay, fixed, budgets, accounts, txs };
+  // 3판까지는 분류 목록을 저장하지 않았다.
+  const categories = raw.categories ? parseCategories(raw.categories) : mergeCategories(defaultCategories(), categoriesFrom(txs));
+  return { version: 4, mode: raw.mode === 'cal' ? 'cal' : 'pay', pay, fixed, budgets, categories, accounts, txs };
 }
 
 export function load(storage = localStorage) {

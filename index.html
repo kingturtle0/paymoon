@@ -58,6 +58,9 @@
     <p class="hint">이직으로 월급날이 바뀌었다면 바뀐 달을 고르세요. 그 전 기록은 그대로예요.</p>
     <div class="row"><button id="apply-rule">월급날 적용</button></div>
     <p class="error" id="rule-error" role="alert"></p>
+    <h3>분류</h3>
+    <p class="hint">대분류를 누르면 이름과 하위 분류를 고칠 수 있어요.</p>
+    <div id="cat-list"></div>
     <h3>고정 지출</h3>
     <p class="hint">월세, 통신비처럼 매달 나가는 돈이에요. 아직 안 나간 금액은 하루에 쓸 수 있는 돈에서 미리 빼요.</p>
     <div id="fixed-list" class="group plain"></div>
@@ -93,7 +96,8 @@
       <label><input type="radio" name="type" value="transfer"><span>이체</span></label>
     </div>
     <label class="field">금액<span class="amount"><input name="amount" inputmode="numeric" autocomplete="off" placeholder="0"><span>원</span></span></label>
-    <fieldset id="cat-set"><legend>분류</legend><div id="cats"></div></fieldset>
+    <fieldset id="cat-set"><legend>분류</legend><div id="cats" class="chips"></div></fieldset>
+    <fieldset id="sub-set"><legend id="sub-label"></legend><div id="subs" class="chips"></div></fieldset>
     <p class="hint" id="tx-move">저축에서 투자로 옮길 때처럼 내 자산 사이에서 움직인 돈이에요. 수입과 지출에 들어가지 않아요.</p>
     <div class="pair"><label class="field" id="f-account"><span id="l-account">자산</span><select name="account"></select></label><label class="field" id="f-to">받는 곳<select name="to"></select></label></div>
     <label class="field">날짜<input name="date" type="date" required></label>
@@ -123,6 +127,17 @@
     <div id="im-body" aria-live="polite"></div>
     <div class="actions"><button type="button" data-close>닫기</button><button type="button" id="im-save" class="primary">가져오기</button></div>
   </div>
+</dialog>
+<dialog id="ct-dialog" aria-labelledby="ct-title">
+  <form id="ct-form" novalidate>
+    <h2 id="ct-title"></h2>
+    <label class="field">이름<input name="name" maxlength="20" autocomplete="off" placeholder="예: 식비"></label>
+    <label class="field">하위 분류 (한 줄에 하나씩)<textarea name="subs" rows="6" placeholder="장보기&#10;외식"></textarea></label>
+    <p class="hint">대분류 이름을 바꾸면 이미 적은 내역도 함께 바뀌어요. 하위 분류를 고쳐도 이미 적은 내역은 그대로예요.</p>
+    <p class="error" id="ct-error" role="alert"></p>
+    <div class="row"><button type="button" id="ct-up">한 칸 위로</button></div>
+    <div class="actions"><button type="button" id="ct-delete" class="danger">삭제</button><button type="button" data-close>닫기</button><button class="primary">저장</button></div>
+  </form>
 </dialog>
 <dialog id="bg-dialog" aria-labelledby="bg-title">
   <form id="bg-form" novalidate>

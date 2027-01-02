@@ -1,4 +1,5 @@
 // 다른 가계부에서 내보낸 표를 월급달 내역으로 바꾼다. 저장은 하지 않고 결과만 돌려준다.
+import { categoriesFrom } from './categories.js';
 import { addDays, isValidDate } from './cycle.js';
 
 const norm = (s) => String(s ?? '').replace(/[\s\uFEFF]/g, '').toLowerCase();
@@ -63,7 +64,9 @@ export function guessKind(name) {
   return rules.find(([re]) => re.test(name))?.[1] ?? '은행';
 }
 
-export const sameTx = (t) => [t.date, t.type, t.amount, t.category, t.account ?? '', t.to ?? '', t.memo].join('\u0001');
+// 예전에는 하위 분류를 메모 앞에 붙여 저장했다. 그때 가져온 내역과도 같은지 알 수 있게 합쳐서 비교한다.
+export const memoWithSub = (t) => [t.sub, t.memo].filter(Boolean).join(', ');
+export const sameTx = (t) => [t.date, t.type, t.amount, t.category, t.account ?? '', t.to ?? '', memoWithSub(t)].join('\u0001');
 
 /**
  * sheets: readTable 결과, state: 지금 상태, newId: 새 id를 만드는 함수
@@ -127,7 +130,7 @@ export function convert(sheets, state, newId) {
     if (amount < 0) flipped++;
     const type = amount > 0 ? kind : kind === 'income' ? 'expense' : 'income';
     const sub = cell(r, 'sub');
-    parsed.push({ line, kind, date, type, amount: Math.abs(amount), category: category || '기타', from: account, memo: [sub, ...detail].filter(Boolean).join(', ') });
+    parsed.push({ line, kind, date, type, amount: Math.abs(amount), category: category || '기타', from: account, sub, memo: detail.filter((x) => x !== sub).join(', ') });
   }
 
   // 같은 이체가 출금과 입금 두 줄로 오면 하나만 남긴다.
@@ -147,7 +150,7 @@ export function convert(sheets, state, newId) {
   let duplicates = 0;
   for (const p of single) {
     const t = {
-      id: '', type: p.type, amount: p.amount, date: p.date, category: p.category, memo: p.memo,
+      id: '', type: p.type, amount: p.amount, date: p.date, category: p.category, ...(p.sub ? { sub: p.sub } : {}), memo: p.memo,
       ...(p.from ? { account: accountId(p.from) } : {}), ...(p.dest ? { to: accountId(p.dest) } : {}),
     };
     const k = sameTx(t);
@@ -156,5 +159,5 @@ export function convert(sheets, state, newId) {
   }
   // 파일이 최신순이어도 날짜순으로 저장한다.
   txs.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-  return { txs, accounts, duplicates, skipped, flipped };
+  return { txs, accounts, duplicates, skipped, flipped, categories: categoriesFrom(txs) };
 }

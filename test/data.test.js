@@ -1,3 +1,4 @@
+import { defaultCategories } from '../js/categories.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { payCycle, DEFAULT_PAY } from '../js/cycle.js';
@@ -50,7 +51,7 @@ test('순서가 뒤집힌 시작일이 든 백업은 거부', () => {
 
 test('1판 데이터를 읽으면 내역과 설정을 지키며 최신 판이 된다', () => {
   const v1 = { version: 1, mode: 'cal', pay: { day: 25, shift: 'before', overrides: { '2027-01': '2027-01-22' } }, txs: [tx('a', '2026-12-24', 1)] };
-  assert.deepEqual(parseState(JSON.stringify(v1)), { version: 3, mode: 'cal', pay: { rules: [{ from: '', day: 25, shift: 'before' }], overrides: { '2027-01': '2027-01-22' } }, fixed: [], budgets: {}, accounts: [], txs: v1.txs });
+  assert.deepEqual(parseState(JSON.stringify(v1)), { version: 4, mode: 'cal', pay: { rules: [{ from: '', day: 25, shift: 'before' }], overrides: { '2027-01': '2027-01-22' } }, fixed: [], budgets: {}, categories: defaultCategories(), accounts: [], txs: v1.txs });
 });
 test('고정 지출: 기록했거나 건너뛴 건과 등록 전 날짜는 예정에서 빠진다', () => {
   const f = (id, day, more = {}) => ({ id, name: id, amount: 1000, day, category: '주거', from: '2026-12-30', skips: [], ...more });

@@ -36,11 +36,11 @@ test('SQLite: 여러 쪽, 넘친 글자, 모든 정수 크기, 음수, NULL', ()
 const sample = (more = []) => openSqlite(build((db) => {
   db.exec(`create table ZASSETGROUP (Z_PK integer primary key, ZASSETGROUPNAME varchar, ZUID varchar);
     create table ZASSET (Z_PK integer primary key, ZORDER integer, ZISDEL integer, ZNICNAME varchar, ZGROUPUID varchar, ZUID varchar);
-    create table ZCATEGORY (Z_PK integer primary key, ZSTATUS integer, ZNAME varchar, ZPUID varchar, ZUID varchar);
+    create table ZCATEGORY (Z_PK integer primary key, ZSTATUS integer, ZDOTYPE integer, ZISDEL integer, ZORDER integer, ZNAME varchar, ZPUID varchar, ZUID varchar);
     create table ZINOUTCOME (Z_PK integer primary key, ZISDEL integer, ZDATE timestamp, ZAMOUNT float, ZDO_TYPE varchar, ZASSETUID varchar, ZTOASSETUID varchar, ZCATEGORYUID varchar, ZCONTENT varchar, ZMEMO varchar, ZTXDATESTR varchar, ZUID varchar);
     insert into ZASSETGROUP values (1,'은행','g1'),(2,'저축','g2'),(3,'투자','g3'),(4,'선불식카드','g4');
     insert into ZASSET values (1,1,0,'통장','g1','A'),(2,2,0,'적금','g2','B'),(3,3,0,'증권','g3','C'),(4,4,0,'교통','g4','D'),(5,5,1,'옛 통장','g1','E'),(6,6,1,'안 쓴 것','g1','F'),(7,7,3,'목록에서 숨김','g4','G');
-    insert into ZCATEGORY values (1,0,'식비','0','c1'),(2,2,'외식','c1','c2'),(3,0,'월급','0','c3');`);
+    insert into ZCATEGORY values (1,0,1,0,2,'식비','0','c1'),(2,2,1,0,1,'외식','c1','c2'),(3,0,0,0,1,'월급','0','c3'),(4,0,1,0,1,'교통','0','c4'),(5,0,1,1,3,'지운 것','0','c5');`);
   const q = db.prepare('insert into ZINOUTCOME values (?,?,?,?,?,?,?,?,?,?,?,?)');
   const base = [
     [null, '7', 100000, 'A', null, '-4', '차액', '2026-12-01'], [0, '0', 3000000, 'A', null, 'c3', '', '2026-12-24'],
@@ -57,7 +57,7 @@ test('mmbak: 종류, 이체 짝, 지운 내역, 잔액 조정, 숨긴 자산', (
   assert.deepEqual(r.txs.map((t) => [t.type, t.amount]), [['income', 3000000], ['expense', 12000], ['transfer', 500000], ['transfer', 300000], ['income', 6000], ['income', 5], ['income', 20]]);
   assert.deepEqual(r.accounts.map((a) => [a.name, a.kind, a.hidden ?? false]), [['통장', '은행', false], ['적금', '저축', false], ['증권', '투자', false], ['교통', '선불카드', false], ['옛 통장', '은행', true], ['목록에서 숨김', '선불카드', false]]);
   assert.deepEqual([r.deleted, r.flipped, r.skipped.length], [1, 1, 1]);
-  assert.deepEqual([r.txs[1].category, r.txs[1].memo], ['식비', '외식, 점심']);
+  assert.deepEqual([r.txs[1].category, r.txs[1].sub, r.txs[1].memo], ['식비', '외식', '점심']);
   const s = accountSummary(r.accounts, r.txs, '2026-12-31');
   assert.deepEqual(s.items.map((a) => a.balance), [2594000, 200000, 250000, 0, 5, 20]);
   assert.equal(s.net, 3044020); // 숨긴 자산 5원은 빠진다
@@ -72,4 +72,14 @@ test('mmbak: 고친 내역이 있어도 다시 가져오면 새 내역만 들어
 });
 test('모르는 구조의 SQLite는 안내한다', () => {
   assert.throws(() => convertMmbak(openSqlite(build((db) => db.exec('create table x (a)'))), emptyState()), /엑셀로 내보낸/);
+});
+test('mmbak: 분류 목록을 원래 순서로 가져오고 지운 분류는 뺀다', () => {
+  assert.deepEqual(convertMmbak(sample(), emptyState()).categories, { income: [{ name: '월급', subs: [] }], expense: [{ name: '교통', subs: [] }, { name: '식비', subs: ['외식'] }] });
+});
+test('mmbak: 예전에 가져와 메모에 붙은 하위 분류를 제자리로 옮긴다', () => {
+  const r = convertMmbak(sample(), emptyState());
+  const old = (memo) => ({ ...emptyState(), accounts: r.accounts, txs: r.txs.map(({ sub, ...t }) => (sub ? { ...t, memo } : t)) });
+  const fix = convertMmbak(sample(), old('외식, 점심'));
+  assert.deepEqual([fix.txs.length, fix.updates.map((t) => [t.id, t.sub, t.memo])], [0, [['T2', '외식', '점심']]]);
+  assert.deepEqual(convertMmbak(sample(), old('내가 고친 메모')).updates, []);
 });
